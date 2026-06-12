@@ -11,6 +11,11 @@
 .svn/
 .swiftpm/
 migrate_working_dir/
+.gradle-home/
+.pub-cache/
+.tmp/
+.codex_tmp/
+.dart_tool_appdata/
 
 # IntelliJ related
 *.iml
