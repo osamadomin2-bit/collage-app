@@ -45,6 +45,7 @@ class _AddExamSetupScreenState extends State<AddExamSetupScreen> {
   DateTime? _endDate;
   TimeOfDay? _endTime;
   bool _isFromBank = false;
+  List<Map<String, dynamic>> _selectedBankQuestions = [];
 
   final List<String> _departments = const [
     'تكنولوجيا التعليم',
@@ -204,10 +205,56 @@ class _AddExamSetupScreenState extends State<AddExamSetupScreen> {
           startTime: start.toIso8601String(),
           endTime: end.toIso8601String(),
           durationMinutes: duration,
-          isFromBank: _isFromBank,
+          initialQuestions: _selectedBankQuestions.isEmpty
+              ? null
+              : _selectedBankQuestions,
+          isFromBank: _isFromBank || _selectedBankQuestions.isNotEmpty,
         ),
       ),
     );
+  }
+
+  Future<void> _openQuestionBankSelection() async {
+    final tf = int.tryParse(_tfCountController.text.trim()) ?? 0;
+    final mcq = int.tryParse(_mcqCountController.text.trim()) ?? 0;
+    if (tf <= 0 && mcq <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'حدد عدد الأسئلة المطلوب قبل الاختيار من البنك',
+            style: GoogleFonts.cairo(),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final selected = await Navigator.push<List<Map<String, dynamic>>>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => QuestionBankScreen(
+          department: _departmentController.text,
+          level: _levelController.text,
+          subject: _subjectController.text,
+          selectionMode: true,
+          maxTfSelection: tf,
+          maxMcqSelection: mcq,
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final selectedTf = selected
+        .where((q) => (q['type'] ?? '').toString() == 'tf')
+        .length;
+    final selectedMcq = selected
+        .where((q) => (q['type'] ?? '').toString() == 'mcq')
+        .length;
+    setState(() {
+      _selectedBankQuestions = selected;
+      _tfCountController.text = selectedTf.toString();
+      _mcqCountController.text = selectedMcq.toString();
+      _isFromBank = true;
+    });
   }
 
   @override
@@ -424,21 +471,12 @@ class _AddExamSetupScreenState extends State<AddExamSetupScreen> {
 
   Widget _buildBankButton() {
     return OutlinedButton.icon(
-      onPressed: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => QuestionBankScreen(
-              department: _departmentController.text,
-              level: _levelController.text,
-              subject: _subjectController.text,
-            ),
-          ),
-        );
-      },
+      onPressed: _openQuestionBankSelection,
       icon: const Icon(LucideIcons.database),
       label: Text(
-        'فتح بنك الأسئلة للمراجعة/الإضافة',
+        _selectedBankQuestions.isEmpty
+            ? 'اختيار أسئلة من بنك الأسئلة'
+            : 'تم اختيار ${_selectedBankQuestions.length} سؤال من البنك',
         style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
       ),
       style: OutlinedButton.styleFrom(

@@ -22,3 +22,8 @@ const String cloudinaryFolder = String.fromEnvironment(
   'CLOUDINARY_FOLDER',
   defaultValue: 'collage_app',
 );
+
+const String jitsiServerUrl = String.fromEnvironment(
+  'JITSI_SERVER_URL',
+  defaultValue: 'https://meet.ffmuc.net',
+);

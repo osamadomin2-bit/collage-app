@@ -256,6 +256,13 @@ class ApiService {
     );
   }
 
+  static Future<List<Map<String, dynamic>>> _questionBankFiles() {
+    return _OfflineStore.list(
+      'question_bank_files',
+      () => <Map<String, dynamic>>[],
+    );
+  }
+
   static Future<List<Map<String, dynamic>>> _notifications() {
     return _OfflineStore.list(
       'notifications',
@@ -286,6 +293,10 @@ class ApiService {
 
   static Future<List<Map<String, dynamic>>> _messages() {
     return _OfflineStore.list('messages', () => <Map<String, dynamic>>[]);
+  }
+
+  static Future<List<Map<String, dynamic>>> _forumSettings() {
+    return _OfflineStore.list('forum_settings', () => <Map<String, dynamic>>[]);
   }
 
   static Future<List<Map<String, dynamic>>> _liveSessions() {
@@ -485,6 +496,7 @@ class ApiService {
         'attendance',
         query: {'lectureId': lectureId, 'studentCode': studentId},
       );
+      final existing = existingRows.isEmpty ? null : existingRows.first;
       final record = {
         'id': existingRows.isEmpty
             ? _newId('attendance')
@@ -500,6 +512,11 @@ class ApiService {
         'teacherId': teacherId,
         'status': 'Present',
         'timestamp': _nowIso(),
+        'joinTime': existing?['joinTime'] ?? _nowIso(),
+        'lastSeenAt': _nowIso(),
+        'rejoinCount': existing?['rejoinCount'] ?? 0,
+        'heartbeatCount': existing?['heartbeatCount'] ?? 0,
+        'attendanceCheckCount': existing?['attendanceCheckCount'] ?? 0,
       };
       if (existingRows.isEmpty) {
         await _create('attendance', record);
@@ -527,6 +544,17 @@ class ApiService {
       'teacherId': teacherId,
       'status': 'Present',
       'timestamp': _nowIso(),
+      'joinTime': existing == -1
+          ? _nowIso()
+          : (rows[existing]['joinTime'] ?? _nowIso()),
+      'lastSeenAt': _nowIso(),
+      'rejoinCount': existing == -1 ? 0 : (rows[existing]['rejoinCount'] ?? 0),
+      'heartbeatCount': existing == -1
+          ? 0
+          : (rows[existing]['heartbeatCount'] ?? 0),
+      'attendanceCheckCount': existing == -1
+          ? 0
+          : (rows[existing]['attendanceCheckCount'] ?? 0),
     };
     if (existing == -1) {
       rows.add(record);
@@ -536,9 +564,67 @@ class ApiService {
     await _save('attendance', rows);
   }
 
+  static Future<void> recordAttendanceTelemetry({
+    required String lectureId,
+    required String studentCode,
+    DateTime? joinTime,
+    DateTime? leaveTime,
+    bool incrementHeartbeat = false,
+    bool incrementRejoin = false,
+    bool incrementAttendanceCheck = false,
+  }) async {
+    final rows = !offlineMode && baseUrl.isNotEmpty
+        ? await _BackendStore.list(
+            'attendance',
+            query: {'lectureId': lectureId, 'studentCode': studentCode},
+          )
+        : await _attendance();
+    final existing = rows.cast<Map<String, dynamic>>().firstWhere(
+      (row) =>
+          (row['lectureId'] ?? '').toString() == lectureId &&
+          (row['studentCode'] ?? '').toString() == studentCode,
+      orElse: () => <String, dynamic>{},
+    );
+    if (existing.isEmpty) return;
+
+    final updated = {
+      ...existing,
+      if (joinTime != null && (existing['joinTime'] ?? '').toString().isEmpty)
+        'joinTime': joinTime.toIso8601String(),
+      if (leaveTime != null) 'leaveTime': leaveTime.toIso8601String(),
+      'lastSeenAt': (leaveTime ?? joinTime ?? DateTime.now()).toIso8601String(),
+      'heartbeatCount':
+          (int.tryParse((existing['heartbeatCount'] ?? 0).toString()) ?? 0) +
+          (incrementHeartbeat ? 1 : 0),
+      'rejoinCount':
+          (int.tryParse((existing['rejoinCount'] ?? 0).toString()) ?? 0) +
+          (incrementRejoin ? 1 : 0),
+      'attendanceCheckCount':
+          (int.tryParse((existing['attendanceCheckCount'] ?? 0).toString()) ??
+              0) +
+          (incrementAttendanceCheck ? 1 : 0),
+    };
+
+    final id = (existing['id'] ?? existing['_id'] ?? '').toString();
+    if (!offlineMode && baseUrl.isNotEmpty && id.isNotEmpty) {
+      await _update('attendance', id, updated);
+      return;
+    }
+    final localRows = await _attendance();
+    final index = localRows.indexWhere(
+      (row) =>
+          (row['lectureId'] ?? '').toString() == lectureId &&
+          (row['studentCode'] ?? '').toString() == studentCode,
+    );
+    if (index == -1) return;
+    localRows[index] = updated;
+    await _save('attendance', localRows);
+  }
+
   static Future<List<Map<String, dynamic>>> getCumulativeAttendance(
-    String levelId,
-  ) async {
+    String levelId, {
+    String? subject,
+  }) async {
     final rows = !offlineMode && baseUrl.isNotEmpty
         ? await _BackendStore.list('attendance', query: {'levelId': levelId})
         : await _attendance();
@@ -546,7 +632,14 @@ class ApiService {
       department: levelId.contains('__') ? levelId.split('__').first : null,
       level: levelId.contains('__') ? levelId.split('__').last : null,
     );
-    final levelRows = rows.where((row) => row['levelId'] == levelId).toList();
+    final subjectFilter = (subject ?? '').trim();
+    final levelRows = rows.where((row) {
+      final sameLevel = row['levelId'] == levelId;
+      if (!sameLevel) return false;
+      if (subjectFilter.isEmpty) return true;
+      final rowSubject = (row['subjectId'] ?? row['subject'] ?? '').toString();
+      return rowSubject == subjectFilter;
+    }).toList();
     final totalLectures = levelRows
         .map((row) => row['lectureId'])
         .toSet()
@@ -554,20 +647,271 @@ class ApiService {
 
     return students.map((student) {
       final code = (student['studentCode'] ?? student['code'] ?? '').toString();
-      final presentCount = levelRows.where((row) {
+      final presentRows = levelRows.where((row) {
         return row['studentCode'].toString() == code &&
             row['status'] == 'Present';
-      }).length;
+      }).toList();
+      final presentCount = presentRows.length;
+      double durationMinutes = 0;
+      int heartbeatCount = 0;
+      int rejoinCount = 0;
+      for (final row in presentRows) {
+        final join = DateTime.tryParse((row['joinTime'] ?? '').toString());
+        final leave = DateTime.tryParse(
+          (row['leaveTime'] ?? row['lastSeenAt'] ?? '').toString(),
+        );
+        if (join != null && leave != null && leave.isAfter(join)) {
+          durationMinutes += leave.difference(join).inMinutes.toDouble();
+        }
+        heartbeatCount +=
+            int.tryParse((row['heartbeatCount'] ?? 0).toString()) ?? 0;
+        rejoinCount += int.tryParse((row['rejoinCount'] ?? 0).toString()) ?? 0;
+      }
       return {
         'studentCode': code,
         'studentName': student['fullName'] ?? student['name'] ?? '',
         'totalLectures': totalLectures,
         'presentCount': presentCount,
+        'absentCount': totalLectures > presentCount
+            ? totalLectures - presentCount
+            : 0,
         'percentage': totalLectures > 0
             ? (presentCount / totalLectures * 100)
             : 0.0,
+        'attendanceMinutes': durationMinutes,
+        'heartbeatCount': heartbeatCount,
+        'rejoinCount': rejoinCount,
       };
     }).toList();
+  }
+
+  static Future<List<Map<String, dynamic>>> getDetailedAttendanceReport(
+    String levelId, {
+    String? subject,
+  }) async {
+    final summary = await getCumulativeAttendance(levelId, subject: subject);
+    return summary.map((row) {
+      final percentage =
+          double.tryParse((row['percentage'] ?? 0).toString()) ?? 0;
+      return {
+        ...row,
+        'status': percentage >= 75
+            ? 'منتظم'
+            : percentage >= 50
+            ? 'متوسط'
+            : 'منخفض',
+      };
+    }).toList()..sort(
+      (a, b) => (a['studentName'] ?? '').toString().compareTo(
+        (b['studentName'] ?? '').toString(),
+      ),
+    );
+  }
+
+  static Future<Map<String, dynamic>> getStudentAcademicTracking({
+    required String studentCode,
+    required String department,
+    required String level,
+    String? subject,
+  }) async {
+    final levelId = _levelId(department, level);
+    final subjectFilter = (subject ?? '').trim();
+    final cumulative = await getCumulativeAttendance(
+      levelId,
+      subject: subjectFilter.isEmpty ? null : subjectFilter,
+    );
+    final attendanceSummary = cumulative
+        .cast<Map<String, dynamic>>()
+        .firstWhere(
+          (row) => (row['studentCode'] ?? '').toString() == studentCode,
+          orElse: () => <String, dynamic>{},
+        );
+
+    final attendanceRows =
+        (!offlineMode && baseUrl.isNotEmpty
+                ? await _BackendStore.list(
+                    'attendance',
+                    query: {'levelId': levelId, 'studentCode': studentCode},
+                  )
+                : await _attendance())
+            .where((row) {
+              return (row['studentCode'] ?? '').toString() == studentCode &&
+                  (row['levelId'] ?? '').toString() == levelId &&
+                  (subjectFilter.isEmpty ||
+                      (row['subjectId'] ?? row['subject'] ?? '').toString() ==
+                          subjectFilter);
+            })
+            .toList()
+          ..sort((a, b) => _compareDesc(a, b, 'timestamp'));
+
+    final totalLectures =
+        int.tryParse((attendanceSummary['totalLectures'] ?? 0).toString()) ?? 0;
+    final presentCount =
+        int.tryParse((attendanceSummary['presentCount'] ?? 0).toString()) ?? 0;
+    final absentCount = totalLectures > presentCount
+        ? totalLectures - presentCount
+        : 0;
+    final attendancePercentage =
+        double.tryParse((attendanceSummary['percentage'] ?? 0).toString()) ?? 0;
+
+    final assignments =
+        (await getAssignments(department: department, level: level)).where((
+          assignment,
+        ) {
+          return subjectFilter.isEmpty ||
+              (assignment['subject'] ?? '').toString() == subjectFilter;
+        }).toList();
+    final submissions =
+        (!offlineMode && baseUrl.isNotEmpty
+                ? await _BackendStore.list('submissions')
+                : await _submissions())
+            .where(
+              (row) => (row['studentCode'] ?? '').toString() == studentCode,
+            )
+            .toList();
+    final submissionByAssignment = <String, Map<String, dynamic>>{};
+    for (final submission in submissions) {
+      final assignmentId = (submission['assignmentId'] ?? '').toString();
+      if (assignmentId.isEmpty) continue;
+      final current = submissionByAssignment[assignmentId];
+      if (current == null ||
+          _compareDesc(submission, current, 'submittedAt') < 0) {
+        submissionByAssignment[assignmentId] = submission;
+      }
+    }
+
+    final gradeItems = <Map<String, dynamic>>[];
+    double assignmentScoreTotal = 0;
+    int assignmentScoreCount = 0;
+    for (final assignment in assignments) {
+      final assignmentId = (assignment['id'] ?? assignment['_id'] ?? '')
+          .toString();
+      if (assignmentId.isEmpty) continue;
+      final submission = submissionByAssignment[assignmentId];
+      final grade = submission == null
+          ? null
+          : double.tryParse((submission['grade'] ?? '').toString());
+      if (grade != null) {
+        assignmentScoreTotal += grade;
+        assignmentScoreCount += 1;
+      }
+      gradeItems.add({
+        'type': 'assignment',
+        'title': (assignment['title'] ?? assignment['subject'] ?? 'تكليف')
+            .toString(),
+        'subtitle': (assignment['subject'] ?? '').toString(),
+        'grade': grade,
+        'status': submission == null
+            ? 'missing'
+            : grade == null
+            ? 'submitted'
+            : 'graded',
+        'submittedAt': submission?['submittedAt'],
+      });
+    }
+
+    final examRows = (await getExams()).where((exam) {
+      return (exam['department'] ?? '').toString() == department &&
+          (exam['level'] ?? '').toString() == level &&
+          (subjectFilter.isEmpty ||
+              (exam['subject'] ?? '').toString() == subjectFilter);
+    }).toList();
+    final examResults =
+        (!offlineMode && baseUrl.isNotEmpty
+                ? await _BackendStore.list(
+                    'exam_results',
+                    query: {'studentCode': studentCode},
+                  )
+                : await _examResults())
+            .where(
+              (row) => (row['studentCode'] ?? '').toString() == studentCode,
+            )
+            .toList();
+    final resultByExam = <String, Map<String, dynamic>>{};
+    for (final result in examResults) {
+      final examId = (result['examId'] ?? '').toString();
+      if (examId.isEmpty) continue;
+      final current = resultByExam[examId];
+      if (current == null || _compareDesc(result, current, 'submittedAt') < 0) {
+        resultByExam[examId] = result;
+      }
+    }
+
+    double examScoreTotal = 0;
+    int examScoreCount = 0;
+    for (final exam in examRows) {
+      final examId = (exam['id'] ?? exam['_id'] ?? '').toString();
+      if (examId.isEmpty) continue;
+      final result = resultByExam[examId];
+      final score = result == null
+          ? null
+          : double.tryParse((result['score'] ?? '').toString());
+      if (score != null) {
+        examScoreTotal += score;
+        examScoreCount += 1;
+      }
+      gradeItems.add({
+        'type': 'exam',
+        'title': (exam['subject'] ?? exam['title'] ?? 'اختبار').toString(),
+        'subtitle': 'اختبار إلكتروني',
+        'grade': score,
+        'status': result == null ? 'missing' : 'graded',
+        'submittedAt': result?['submittedAt'],
+      });
+    }
+
+    final assignmentAverage = assignmentScoreCount == 0
+        ? null
+        : assignmentScoreTotal / assignmentScoreCount;
+    final examAverage = examScoreCount == 0
+        ? null
+        : examScoreTotal / examScoreCount;
+    final overallValues = <double>[
+      attendancePercentage,
+      if (assignmentAverage != null) assignmentAverage,
+      if (examAverage != null) examAverage,
+    ];
+    final overallAverage = overallValues.isEmpty
+        ? null
+        : overallValues.reduce((a, b) => a + b) / overallValues.length;
+
+    gradeItems.sort((a, b) {
+      final aDate = (a['submittedAt'] ?? '').toString();
+      final bDate = (b['submittedAt'] ?? '').toString();
+      return bDate.compareTo(aDate);
+    });
+
+    return {
+      'attendance': {
+        'totalLectures': totalLectures,
+        'presentCount': presentCount,
+        'absentCount': absentCount,
+        'percentage': attendancePercentage,
+        'attendanceMinutes':
+            double.tryParse(
+              (attendanceSummary['attendanceMinutes'] ?? 0).toString(),
+            ) ??
+            0,
+        'heartbeatCount':
+            int.tryParse(
+              (attendanceSummary['heartbeatCount'] ?? 0).toString(),
+            ) ??
+            0,
+        'rejoinCount':
+            int.tryParse((attendanceSummary['rejoinCount'] ?? 0).toString()) ??
+            0,
+        'latestAttendanceAt': attendanceRows.isEmpty
+            ? null
+            : attendanceRows.first['timestamp'],
+      },
+      'grades': {
+        'attendanceGrade': attendancePercentage,
+        'assignmentAverage': assignmentAverage,
+        'examAverage': examAverage,
+        'overallAverage': overallAverage,
+      },
+      'gradeItems': gradeItems,
+    };
   }
 
   static Future<List<Map<String, dynamic>>> getAttendanceByLecture(
@@ -870,6 +1214,8 @@ class ApiService {
       'id': _newId('submission'),
       'fileUrl': fileUrl,
       'fileBytes': null,
+      'attemptNumber': payload['attemptNumber'] ?? 1,
+      'status': payload['status'] ?? 'submitted',
       'submittedAt': payload['submittedAt'] ?? _nowIso(),
     });
   }
@@ -900,25 +1246,27 @@ class ApiService {
             query: {'assignmentId': assignmentId, 'studentCode': studentCode},
           )
         : await _submissions();
-    try {
-      return rows.firstWhere((row) {
-        return row['assignmentId'] == assignmentId &&
-            row['studentCode'].toString() == studentCode;
-      });
-    } catch (_) {
-      return null;
-    }
+    final filtered = rows.where((row) {
+      return row['assignmentId'] == assignmentId &&
+          row['studentCode'].toString() == studentCode;
+    }).toList();
+    filtered.sort((a, b) => _compareDesc(a, b, 'submittedAt'));
+    return filtered.isEmpty ? null : filtered.first;
   }
 
   static Future<void> gradeSubmission(
     String submissionId,
     double grade,
-    String feedback,
-  ) async {
+    String feedback, {
+    String rubricNote = '',
+  }) async {
     if (!offlineMode && baseUrl.isNotEmpty) {
       await _update('submissions', submissionId, {
         'grade': grade,
         'feedback': feedback,
+        'rubricNote': rubricNote,
+        'status': 'graded',
+        'gradedAt': _nowIso(),
       });
       return;
     }
@@ -929,7 +1277,155 @@ class ApiService {
     if (index == -1) return;
     rows[index]['grade'] = grade;
     rows[index]['feedback'] = feedback;
+    rows[index]['rubricNote'] = rubricNote;
+    rows[index]['status'] = 'graded';
+    rows[index]['gradedAt'] = _nowIso();
     await _save('submissions', rows);
+  }
+
+  static Future<List<Map<String, dynamic>>> getCourseCatalog({
+    required String department,
+    required String level,
+  }) async {
+    final assignments = await getAssignments(
+      department: department,
+      level: level,
+    );
+    final materials = await getMaterials(department: department, level: level);
+    final exams = (await getExams())
+        .where(
+          (exam) => exam['department'] == department && exam['level'] == level,
+        )
+        .toList();
+    final names = <String>{};
+    for (final row in assignments) {
+      final subject = (row['subject'] ?? '').toString().trim();
+      if (subject.isNotEmpty) names.add(subject);
+    }
+    for (final row in materials) {
+      final subject = (row['subject'] ?? '').toString().trim();
+      if (subject.isNotEmpty) names.add(subject);
+    }
+    for (final row in exams) {
+      final subject = (row['subject'] ?? '').toString().trim();
+      if (subject.isNotEmpty) names.add(subject);
+    }
+    try {
+      final teachers = await getTeachers();
+      for (final teacher in teachers) {
+        final courses = (teacher['courses'] as List? ?? const []);
+        for (final rawCourse in courses) {
+          final course = _mapOf(rawCourse);
+          final courseDepartment = (course['department'] ?? '').toString();
+          final courseLevel = (course['level'] ?? '').toString();
+          final subject = (course['name'] ?? course['subject'] ?? '')
+              .toString()
+              .trim();
+          if (courseDepartment == department &&
+              courseLevel == level &&
+              subject.isNotEmpty) {
+            names.add(subject);
+          }
+        }
+      }
+    } catch (_) {}
+
+    return names.map((subject) {
+      final assignmentCount = assignments
+          .where((row) => (row['subject'] ?? '') == subject)
+          .length;
+      final materialCount = materials
+          .where((row) => (row['subject'] ?? '') == subject)
+          .length;
+      final examCount = exams
+          .where((row) => (row['subject'] ?? '') == subject)
+          .length;
+      return {
+        'subject': subject,
+        'department': department,
+        'level': level,
+        'assignmentCount': assignmentCount,
+        'materialCount': materialCount,
+        'examCount': examCount,
+      };
+    }).toList()..sort(
+      (a, b) => (a['subject'] ?? '').toString().compareTo(
+        (b['subject'] ?? '').toString(),
+      ),
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getCourseGradebook({
+    required String department,
+    required String level,
+    required String subject,
+  }) async {
+    final students = await getStudents(department: department, level: level);
+    final trackingFutures = students.map((student) async {
+      final code = (student['studentCode'] ?? student['code'] ?? '').toString();
+      final tracking = await getStudentAcademicTracking(
+        studentCode: code,
+        department: department,
+        level: level,
+        subject: subject,
+      );
+      final gradeItems = List<Map<String, dynamic>>.from(
+        tracking['gradeItems'] as List,
+      );
+      final assignmentGrades = gradeItems
+          .where(
+            (item) =>
+                item['type'] == 'assignment' &&
+                (item['subtitle'] ?? '') == subject,
+          )
+          .map((item) => double.tryParse((item['grade'] ?? '').toString()))
+          .whereType<double>()
+          .toList();
+      final examGrades = gradeItems
+          .where(
+            (item) =>
+                item['type'] == 'exam' && (item['title'] ?? '') == subject,
+          )
+          .map((item) => double.tryParse((item['grade'] ?? '').toString()))
+          .whereType<double>()
+          .toList();
+      double? average(List<double> values) => values.isEmpty
+          ? null
+          : values.reduce((a, b) => a + b) / values.length;
+      final attendance = Map<String, dynamic>.from(
+        tracking['attendance'] as Map,
+      );
+      final assignmentAverage = average(assignmentGrades);
+      final examAverage = average(examGrades);
+      final overallPool = <double>[
+        double.tryParse((attendance['percentage'] ?? 0).toString()) ?? 0,
+        if (assignmentAverage != null) assignmentAverage,
+        if (examAverage != null) examAverage,
+      ];
+      return {
+        'studentCode': code,
+        'studentName': (student['fullName'] ?? student['name'] ?? '')
+            .toString(),
+        'attendancePercentage':
+            double.tryParse((attendance['percentage'] ?? 0).toString()) ?? 0,
+        'attendanceMinutes':
+            double.tryParse(
+              (attendance['attendanceMinutes'] ?? 0).toString(),
+            ) ??
+            0,
+        'assignmentAverage': assignmentAverage,
+        'examAverage': examAverage,
+        'overallAverage':
+            overallPool.reduce((a, b) => a + b) / overallPool.length,
+      };
+    });
+    final rows = await Future.wait(trackingFutures);
+    rows.sort(
+      (a, b) => (a['studentName'] ?? '').toString().compareTo(
+        (b['studentName'] ?? '').toString(),
+      ),
+    );
+    return rows;
   }
 
   static Future<List<Map<String, dynamic>>> getLibraryBooks() async {
@@ -1295,22 +1791,199 @@ class ApiService {
   static Future<Map<String, dynamic>> sendLevelMessage(
     String levelId,
     String teacherId,
+    String senderId,
     String senderName,
     String role,
-    String content,
-  ) async {
+    String content, {
+    String messageType = 'text',
+    Map<String, dynamic>? attachment,
+    Map<String, dynamic>? poll,
+  }) async {
+    Map<String, dynamic>? storedAttachment;
+    if (attachment != null) {
+      final attachmentPayload = Map<String, dynamic>.from(attachment);
+      final fileName = (attachmentPayload['name'] ?? 'attachment').toString();
+      final fileBytes = attachmentPayload.remove('fileBytes');
+      final existingDataUrl = (attachmentPayload['dataUrl'] ?? '').toString();
+      if (fileBytes != null) {
+        attachmentPayload['dataUrl'] = await _storedUrlFromBytes(
+          fileBytes,
+          fileName: fileName,
+          fallback: existingDataUrl,
+        );
+      }
+      storedAttachment = _mapOf(attachmentPayload);
+    }
+
     final message = {
       'id': _newId('message'),
       'levelId': levelId,
       'teacherId': teacherId,
+      'senderId': senderId,
       'senderName': senderName,
       'role': role,
       'content': content,
+      'messageType': messageType,
+      'attachment': storedAttachment,
+      'poll': poll,
       'timestamp': DateTime.now().millisecondsSinceEpoch,
       'studentRead': role == 'student',
       'teacherRead': role == 'teacher',
     };
-    return _create('messages', message);
+    return _create('messages', message, requireOnline: false);
+  }
+
+  static Future<Map<String, dynamic>> getForumSettings(
+    String levelId,
+    String teacherId,
+  ) async {
+    final rows = !offlineMode && baseUrl.isNotEmpty
+        ? await _BackendStore.list(
+            'forum_settings',
+            query: {'levelId': levelId, 'teacherId': teacherId},
+          )
+        : await _forumSettings();
+    final existing = rows.cast<Map<String, dynamic>>().firstWhere(
+      (row) =>
+          (row['levelId'] ?? '').toString() == levelId &&
+          (row['teacherId'] ?? '').toString() == teacherId,
+      orElse: () => <String, dynamic>{},
+    );
+    if (existing.isNotEmpty) {
+      return {
+        ...existing,
+        'moderatorIds': _stringList(existing['moderatorIds']),
+      };
+    }
+    return {
+      'id': _newId('forum-settings'),
+      'levelId': levelId,
+      'teacherId': teacherId,
+      'moderatorIds': <String>[],
+    };
+  }
+
+  static Stream<Map<String, dynamic>> getForumSettingsStream(
+    String levelId,
+    String teacherId,
+  ) async* {
+    yield await getForumSettings(levelId, teacherId);
+    await for (final _ in _changes.stream) {
+      yield await getForumSettings(levelId, teacherId);
+    }
+  }
+
+  static Future<void> setForumModerator(
+    String levelId,
+    String teacherId,
+    String studentId,
+    bool enabled,
+  ) async {
+    final settings = await getForumSettings(levelId, teacherId);
+    final moderators = _stringList(settings['moderatorIds']).toSet();
+    if (enabled) {
+      moderators.add(studentId);
+    } else {
+      moderators.remove(studentId);
+    }
+    final payload = {...settings, 'moderatorIds': moderators.toList()};
+    final id = (settings['id'] ?? '').toString();
+    if (!offlineMode && baseUrl.isNotEmpty) {
+      final existingRows = await _BackendStore.list(
+        'forum_settings',
+        query: {'levelId': levelId, 'teacherId': teacherId},
+      );
+      final existing = existingRows.cast<Map<String, dynamic>>().firstWhere(
+        (row) =>
+            (row['levelId'] ?? '').toString() == levelId &&
+            (row['teacherId'] ?? '').toString() == teacherId,
+        orElse: () => <String, dynamic>{},
+      );
+
+      if (existing.isEmpty) {
+        await _create('forum_settings', payload);
+      } else {
+        final existingId = (existing['id'] ?? existing['_id'] ?? id).toString();
+        await _update('forum_settings', existingId, {
+          ...payload,
+          'id': existingId,
+        });
+      }
+      return;
+    }
+    final rows = await _forumSettings();
+    final index = rows.indexWhere(
+      (row) =>
+          (row['levelId'] ?? '').toString() == levelId &&
+          (row['teacherId'] ?? '').toString() == teacherId,
+    );
+    if (index == -1) {
+      rows.add(payload);
+    } else {
+      rows[index] = payload;
+    }
+    await _save('forum_settings', rows);
+  }
+
+  static Future<void> deleteForumMessage(
+    String messageId, {
+    required String requesterId,
+    required bool isTeacher,
+    required bool isModerator,
+  }) async {
+    final messages = await _messages();
+    final message = messages.cast<Map<String, dynamic>>().firstWhere(
+      (row) => (row['id'] ?? '').toString() == messageId,
+      orElse: () => <String, dynamic>{},
+    );
+    if (message.isEmpty) return;
+    final senderId = (message['senderId'] ?? '').toString();
+    final canDelete = isTeacher || isModerator || senderId == requesterId;
+    if (!canDelete) {
+      throw Exception('unauthorized_delete');
+    }
+    if (!offlineMode && baseUrl.isNotEmpty) {
+      await _delete('messages', messageId);
+      return;
+    }
+    messages.removeWhere((row) => (row['id'] ?? '').toString() == messageId);
+    await _save('messages', messages);
+  }
+
+  static Future<void> voteInForumPoll(
+    String messageId, {
+    required String voterId,
+    required int optionIndex,
+  }) async {
+    final rows = !offlineMode && baseUrl.isNotEmpty
+        ? await _BackendStore.list('messages')
+        : await _messages();
+    final message = rows.cast<Map<String, dynamic>>().firstWhere(
+      (row) => (row['id'] ?? row['_id'] ?? '').toString() == messageId,
+      orElse: () => <String, dynamic>{},
+    );
+    if (message.isEmpty) return;
+    final poll = Map<String, dynamic>.from(
+      (message['poll'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{},
+    );
+    final votes = Map<String, dynamic>.from(
+      (poll['votes'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{},
+    );
+    votes[voterId] = optionIndex;
+    poll['votes'] = votes;
+    final payload = {...message, 'poll': poll};
+    if (!offlineMode && baseUrl.isNotEmpty) {
+      final id = (message['id'] ?? message['_id'] ?? messageId).toString();
+      await _update('messages', id, {...payload, 'id': id});
+      return;
+    }
+    final localRows = await _messages();
+    final index = localRows.indexWhere(
+      (row) => (row['id'] ?? row['_id'] ?? '').toString() == messageId,
+    );
+    if (index == -1) return;
+    localRows[index] = payload;
+    await _save('messages', localRows);
   }
 
   static Future<int> getUnreadCount(
@@ -1838,6 +2511,86 @@ class ApiService {
     await _save('question_bank', rows);
   }
 
+  static Future<String> addQuestionBankSourceFile({
+    required String department,
+    required String level,
+    required String subject,
+    required String uploaderId,
+    required String uploaderName,
+    required String fileName,
+    required String fileBase64,
+  }) async {
+    final id = _newId('question_file');
+    final extension = fileName.contains('.')
+        ? fileName.split('.').last.toLowerCase()
+        : '';
+    final row = {
+      'id': id,
+      'department': department,
+      'level': level,
+      'subject': subject,
+      'uploaderId': uploaderId,
+      'uploaderName': uploaderName,
+      'fileName': fileName,
+      'fileType': extension,
+      'fileBase64': fileBase64,
+      'createdAt': _nowIso(),
+    };
+
+    if (!offlineMode && baseUrl.isNotEmpty) {
+      final saved = await _create('question_bank_files', row);
+      return (saved['id'] ?? id).toString();
+    }
+
+    final rows = await _questionBankFiles();
+    rows.add(row);
+    await _save('question_bank_files', rows);
+    return id;
+  }
+
+  static Future<List<Map<String, dynamic>>> getQuestionBankSourceFiles({
+    String department = '',
+    String level = '',
+    String subject = '',
+  }) async {
+    final query = <String, String>{
+      if (department.isNotEmpty) 'department': department,
+      if (level.isNotEmpty) 'level': level,
+      if (subject.isNotEmpty) 'subject': subject,
+    };
+
+    final rows = !offlineMode && baseUrl.isNotEmpty
+        ? await _BackendStore.list('question_bank_files', query: query)
+        : await _questionBankFiles();
+
+    final filtered = rows.where((row) {
+      if (department.isNotEmpty && row['department'] != department) {
+        return false;
+      }
+      if (level.isNotEmpty && row['level'] != level) {
+        return false;
+      }
+      if (subject.isNotEmpty && row['subject'] != subject) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    filtered.sort((a, b) => _compareDesc(a, b, 'createdAt'));
+    return filtered;
+  }
+
+  static Future<void> deleteQuestionBankSourceFile(String id) async {
+    if (!offlineMode && baseUrl.isNotEmpty) {
+      await _delete('question_bank_files', id);
+      return;
+    }
+
+    final rows = await _questionBankFiles();
+    rows.removeWhere((row) => (row['id'] ?? row['_id'] ?? '').toString() == id);
+    await _save('question_bank_files', rows);
+  }
+
   static Future<Map<String, dynamic>> importExamFromFile({
     required String fileName,
     required String fileBase64,
@@ -1881,7 +2634,7 @@ class ApiService {
       'subjectId': subjectId,
       'teacherId': userId,
       'roomName': roomName,
-      'meetingUrl': 'https://meet.jit.si/$roomName',
+      'meetingUrl': '$jitsiServerUrl/$roomName',
       'active': true,
       'startedAt': _nowIso(),
     };

@@ -60,11 +60,14 @@ class _TeacherAssignmentsScreenState extends State<TeacherAssignmentsScreen> {
   void _showAddAssignmentDialog() {
     final titleController = TextEditingController();
     final descController = TextEditingController();
+    final maxGradeController = TextEditingController(text: '100');
+    final rubricController = TextEditingController();
     DateTime? selectedDeadline;
     PlatformFile? pickedFile;
     bool isSaving = false;
     double uploadProgress = 0;
     bool isUploading = false;
+    bool allowResubmission = true;
 
     showDialog(
       context: context,
@@ -104,6 +107,50 @@ class _TeacherAssignmentsScreenState extends State<TeacherAssignmentsScreen> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: maxGradeController,
+                    keyboardType: TextInputType.number,
+                    enabled: !isSaving && !isUploading,
+                    decoration: InputDecoration(
+                      labelText: 'الدرجة القصوى',
+                      labelStyle: GoogleFonts.cairo(),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: rubricController,
+                    maxLines: 3,
+                    enabled: !isSaving && !isUploading,
+                    decoration: InputDecoration(
+                      labelText: 'Rubric / معايير التقييم',
+                      labelStyle: GoogleFonts.cairo(),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    value: allowResubmission,
+                    onChanged: (value) => setDialogState(() {
+                      allowResubmission = value;
+                    }),
+                    title: Text(
+                      'السماح بإعادة التسليم',
+                      style: GoogleFonts.cairo(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      allowResubmission
+                          ? 'يمكن للطالب رفع محاولة جديدة'
+                          : 'تسليم واحد فقط لكل طالب',
+                      style: GoogleFonts.cairo(fontSize: 12),
+                    ),
+                    contentPadding: EdgeInsets.zero,
                   ),
                   const SizedBox(height: 12),
                   // PDF File Picker with Pre-upload simulation
@@ -273,6 +320,9 @@ class _TeacherAssignmentsScreenState extends State<TeacherAssignmentsScreen> {
                     : () async {
                         final title = titleController.text.trim();
                         final desc = descController.text.trim();
+                        final maxGrade =
+                            double.tryParse(maxGradeController.text.trim()) ??
+                            100;
 
                         // Validation
                         if (title.isEmpty ||
@@ -301,6 +351,9 @@ class _TeacherAssignmentsScreenState extends State<TeacherAssignmentsScreen> {
                             level: widget.level,
                             subject: widget.subject,
                             teacherName: widget.teacherName,
+                            maxGrade: maxGrade,
+                            rubric: rubricController.text.trim(),
+                            allowResubmission: allowResubmission,
                             fileBytes: pickedFile?.bytes,
                             fileName: pickedFile?.name,
                           );
@@ -479,6 +532,36 @@ class _TeacherAssignmentsScreenState extends State<TeacherAssignmentsScreen> {
               style: GoogleFonts.cairo(fontSize: 13, color: Colors.grey[700]),
             ),
             const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _buildInfoChip(
+                  'الدرجة القصوى ${assignment.maxGrade.toStringAsFixed(0)}',
+                ),
+                _buildInfoChip(
+                  assignment.allowResubmission
+                      ? 'إعادة التسليم متاحة'
+                      : 'تسليم واحد فقط',
+                ),
+              ],
+            ),
+            if (assignment.rubric.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.blueGrey.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  assignment.rubric,
+                  style: GoogleFonts.cairo(fontSize: 12),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
             const Divider(),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -501,6 +584,20 @@ class _TeacherAssignmentsScreenState extends State<TeacherAssignmentsScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildInfoChip(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.grey.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: GoogleFonts.cairo(fontSize: 11, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -558,6 +655,7 @@ class _SubmissionsReviewScreenState extends State<SubmissionsReviewScreen> {
     final feedbackController = TextEditingController(
       text: submission.feedback ?? '',
     );
+    final rubricController = TextEditingController(text: submission.rubricNote);
 
     showDialog(
       context: context,
@@ -594,6 +692,18 @@ class _SubmissionsReviewScreenState extends State<SubmissionsReviewScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: rubricController,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: 'ملاحظات Rubric',
+                  labelStyle: GoogleFonts.cairo(),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
             ],
           ),
           actions: [
@@ -604,10 +714,22 @@ class _SubmissionsReviewScreenState extends State<SubmissionsReviewScreen> {
             ElevatedButton(
               onPressed: () async {
                 final grade = double.tryParse(gradeController.text) ?? 0;
+                if (grade < 0 || grade > widget.assignment.maxGrade) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'الدرجة يجب أن تكون بين 0 و${widget.assignment.maxGrade.toStringAsFixed(0)}',
+                        style: GoogleFonts.cairo(),
+                      ),
+                    ),
+                  );
+                  return;
+                }
                 await _dataService.gradeSubmission(
                   submissionId: submission.id,
                   grade: grade,
                   feedback: feedbackController.text,
+                  rubricNote: rubricController.text,
                 );
                 await _loadSubmissions();
                 if (context.mounted) Navigator.pop(context);
@@ -671,16 +793,16 @@ class _SubmissionsReviewScreenState extends State<SubmissionsReviewScreen> {
                         ),
                       ),
                       title: Text(
-                        sub.studentName,
+                        '${sub.studentName} (${sub.studentCode})',
                         style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
                       ),
                       subtitle: Text(
-                        'كود: ${sub.studentCode} • ${sub.submittedAt.split('T')[0]}',
+                        'المحاولة ${sub.attemptNumber} • ${sub.submittedAt.split('T')[0]}',
                         style: GoogleFonts.cairo(fontSize: 11),
                       ),
                       trailing: isGraded
                           ? Text(
-                              '${sub.grade}%',
+                              '${sub.grade}/${widget.assignment.maxGrade.toStringAsFixed(0)}',
                               style: GoogleFonts.cairo(
                                 color: Colors.green,
                                 fontWeight: FontWeight.bold,
@@ -792,6 +914,17 @@ class _SubmissionsReviewScreenState extends State<SubmissionsReviewScreen> {
                                   style: GoogleFonts.cairo(
                                     fontSize: 11,
                                     color: AppColors.primary,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                              if (sub.rubricNote.trim().isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Rubric: ${sub.rubricNote}',
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 11,
+                                    color: Colors.deepPurple,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),

@@ -3,10 +3,14 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import '../constants/theme.dart';
-import '../constants/api.dart';
-import '../services/api_service.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../constants/api.dart';
+import '../constants/theme.dart';
+import '../providers/accessibility_provider.dart';
+import '../services/api_service.dart';
+import '../widgets/accessible_action.dart';
 import 'image_viewer_screen.dart';
 
 class AnnouncementDetailScreen extends StatefulWidget {
@@ -182,6 +186,21 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final screenReaderHintsEnabled = context
+        .select<AccessibilityProvider, bool>(
+          (provider) => provider.screenReaderHintsEnabled,
+        );
+    final hearingSupportEnabled = context.select<AccessibilityProvider, bool>(
+      (provider) => provider.hearingSupportEnabled,
+    );
+    final visualAlertsEnabled = context.select<AccessibilityProvider, bool>(
+      (provider) => provider.visualAlertsEnabled,
+    );
+    final imageDescriptionsEnabled = context
+        .select<AccessibilityProvider, bool>(
+          (provider) => provider.imageDescriptionsEnabled,
+        );
+
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -189,9 +208,12 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
         appBar: AppBar(
           backgroundColor: context.appSurface,
           elevation: 0,
-          leading: IconButton(
-            icon: Icon(LucideIcons.arrowRight, color: context.appText),
-            onPressed: () => Navigator.pop(context),
+          leading: AccessibleAction(
+            label: 'العودة من تفاصيل الإعلان',
+            child: IconButton(
+              icon: Icon(LucideIcons.arrowRight, color: context.appText),
+              onPressed: () => Navigator.pop(context),
+            ),
           ),
           title: Text(
             'تفاصيل الإعلان',
@@ -200,6 +222,20 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
               fontWeight: FontWeight.bold,
             ),
           ),
+          actions: [
+            if (screenReaderHintsEnabled && _announcement != null)
+              AccessibleAction(
+                label: 'قراءة الإعلان الحالي',
+                child: IconButton(
+                  tooltip: 'قراءة الإعلان',
+                  onPressed: () => AccessibleAction.announce(
+                    context,
+                    '${_announcement?['title'] ?? ''}. ${_announcement?['content'] ?? ''}',
+                  ),
+                  icon: Icon(LucideIcons.volume2, color: context.appText),
+                ),
+              ),
+          ],
         ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -210,12 +246,20 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
                   style: GoogleFonts.cairo(color: context.appTextLight),
                 ),
               )
-            : _buildContent(),
+            : _buildContent(
+                hearingSupportEnabled,
+                visualAlertsEnabled,
+                imageDescriptionsEnabled,
+              ),
       ),
     );
   }
 
-  Widget _buildContent() {
+  Widget _buildContent(
+    bool hearingSupportEnabled,
+    bool visualAlertsEnabled,
+    bool imageDescriptionsEnabled,
+  ) {
     final a = _announcement!;
     final comments = List<Map<String, dynamic>>.from(a['comments'] ?? const []);
     final likes = List<String>.from(a['likes'] ?? const []);
@@ -225,6 +269,31 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (hearingSupportEnabled && visualAlertsEnabled)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.blue.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.messageSquare, color: Colors.blue),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'هذه الشاشة تعرض محتوى الإعلان والتعليقات بشكل نصي واضح لتسهيل المتابعة.',
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.w600,
+                        color: context.appText,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -243,14 +312,31 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  a['title'] ?? '',
-                  textAlign: TextAlign.right,
-                  style: GoogleFonts.cairo(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: context.appText,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        a['title'] ?? '',
+                        textAlign: TextAlign.right,
+                        style: GoogleFonts.cairo(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: context.appText,
+                        ),
+                      ),
+                    ),
+                    AccessibleAction(
+                      label: 'قراءة عنوان ومحتوى الإعلان',
+                      child: IconButton(
+                        tooltip: 'قراءة المحتوى',
+                        onPressed: () => AccessibleAction.announce(
+                          context,
+                          '${a['title'] ?? ''}. ${a['content'] ?? ''}',
+                        ),
+                        icon: const Icon(LucideIcons.volume2, size: 18),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -263,25 +349,43 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
                 ),
                 if ((a['imageUrl'] ?? '').toString().isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  GestureDetector(
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => ImageViewerScreen(
-                            imageUrl: a['imageUrl'],
-                            title: 'صورة الإعلان',
+                  AccessibleAction(
+                    label: 'فتح صورة الإعلان',
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => ImageViewerScreen(
+                              imageUrl: a['imageUrl'],
+                              title: 'صورة الإعلان',
+                            ),
                           ),
+                        );
+                      },
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: _buildAnnouncementImage(
+                          (a['imageUrl'] ?? '').toString(),
                         ),
-                      );
-                    },
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: _buildAnnouncementImage(
-                        (a['imageUrl'] ?? '').toString(),
                       ),
                     ),
                   ),
+                  if (imageDescriptionsEnabled)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => AccessibleAction.announce(
+                          context,
+                          'وصف الصورة التلقائي سيحتاج خدمة ذكاء اصطناعي أو تكامل خارجي لاحقًا. حاليًا يمكنك فتح الصورة ومراجعة سياق الإعلان النصي لفهم محتواها.',
+                        ),
+                        icon: const Icon(LucideIcons.scanLine, size: 18),
+                        label: Text(
+                          'وصف الصورة',
+                          style: GoogleFonts.cairo(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
                 ],
                 const SizedBox(height: 12),
                 Row(
@@ -289,23 +393,28 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
                   children: [
                     Row(
                       children: [
-                        IconButton(
-                          onPressed: _liking || _userId.isEmpty
-                              ? null
-                              : () async {
-                                  setState(() => _liking = true);
-                                  try {
-                                    await ApiService.likeAnnouncement(
-                                      a['id'],
-                                      _userId,
-                                    );
-                                    await _load();
-                                  } catch (_) {}
-                                  setState(() => _liking = false);
-                                },
-                          icon: Icon(
-                            LucideIcons.heart,
-                            color: liked ? Colors.red : Colors.grey,
+                        AccessibleAction(
+                          label: liked
+                              ? 'إزالة الإعجاب من الإعلان'
+                              : 'الإعجاب بالإعلان',
+                          child: IconButton(
+                            onPressed: _liking || _userId.isEmpty
+                                ? null
+                                : () async {
+                                    setState(() => _liking = true);
+                                    try {
+                                      await ApiService.likeAnnouncement(
+                                        a['id'],
+                                        _userId,
+                                      );
+                                      await _load();
+                                    } catch (_) {}
+                                    setState(() => _liking = false);
+                                  },
+                            icon: Icon(
+                              LucideIcons.heart,
+                              color: liked ? Colors.red : Colors.grey,
+                            ),
                           ),
                         ),
                         Text(
@@ -369,27 +478,28 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
                   )
                 else
                   ...comments.map((c) {
+                    final comment = Map<String, dynamic>.from(c);
                     return Container(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (_canModify(Map<String, dynamic>.from(c))) ...[
+                          if (_canModify(comment)) ...[
                             PopupMenuButton<String>(
                               icon: const Icon(LucideIcons.moreVertical),
                               onSelected: (v) {
                                 if (v == 'edit') {
-                                  _editComment(Map<String, dynamic>.from(c));
+                                  _editComment(comment);
                                 } else if (v == 'delete') {
-                                  _deleteComment(Map<String, dynamic>.from(c));
+                                  _deleteComment(comment);
                                 }
                               },
-                              itemBuilder: (context) => [
-                                const PopupMenuItem(
+                              itemBuilder: (context) => const [
+                                PopupMenuItem(
                                   value: 'edit',
                                   child: Text('تعديل'),
                                 ),
-                                const PopupMenuItem(
+                                PopupMenuItem(
                                   value: 'delete',
                                   child: Text('حذف'),
                                 ),
@@ -402,7 +512,7 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${c['name'] ?? c['userId'] ?? ''}',
+                                  '${comment['name'] ?? comment['userId'] ?? ''}',
                                   textAlign: TextAlign.right,
                                   style: GoogleFonts.cairo(
                                     fontWeight: FontWeight.bold,
@@ -410,13 +520,13 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${c['text'] ?? ''}',
+                                  '${comment['text'] ?? ''}',
                                   textAlign: TextAlign.right,
                                   style: GoogleFonts.cairo(),
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${c['createdAt'] ?? ''}',
+                                  '${comment['createdAt'] ?? ''}',
                                   textAlign: TextAlign.right,
                                   style: GoogleFonts.cairo(
                                     fontSize: 10,
@@ -461,26 +571,29 @@ class _AnnouncementDetailScreenState extends State<AnnouncementDetailScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: 'إرسال',
-                      onPressed: () async {
-                        final text = _commentController.text.trim();
-                        if (text.isEmpty) return;
-                        try {
-                          await ApiService.commentOnAnnouncement(
-                            id: a['id'],
-                            userId: _userId.isEmpty ? 'guest' : _userId,
-                            userType: _userType,
-                            name: _userName,
-                            text: text,
-                          );
-                          _commentController.clear();
-                          await _load();
-                        } catch (_) {}
-                      },
-                      icon: const Icon(
-                        LucideIcons.send,
-                        color: AppColors.primary,
+                    AccessibleAction(
+                      label: 'إرسال التعليق الحالي',
+                      child: IconButton(
+                        tooltip: 'إرسال',
+                        onPressed: () async {
+                          final text = _commentController.text.trim();
+                          if (text.isEmpty) return;
+                          try {
+                            await ApiService.commentOnAnnouncement(
+                              id: a['id'],
+                              userId: _userId.isEmpty ? 'guest' : _userId,
+                              userType: _userType,
+                              name: _userName,
+                              text: text,
+                            );
+                            _commentController.clear();
+                            await _load();
+                          } catch (_) {}
+                        },
+                        icon: const Icon(
+                          LucideIcons.send,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
                   ],

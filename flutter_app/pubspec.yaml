@@ -29,6 +29,7 @@ dependencies:
   chewie: ^1.13.1
   syncfusion_flutter_pdfviewer: ^28.2.12
   crypto: ^3.0.6
+  jitsi_meet_flutter_sdk: ^12.1.1
 
 dev_dependencies:
   flutter_test:

@@ -18,11 +18,14 @@ import 'student_materials_screen.dart';
 import '../services/api_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'announcement_detail_screen.dart';
+import 'accessibility_settings_screen.dart';
 import 'subject_forum_screen.dart';
 import 'digital_library_screen.dart';
 import '../widgets/offline_image.dart';
-
 import 'live_lecture_screen.dart';
+import 'course_management_screen.dart';
+import 'student_academic_tracking_screen.dart';
+import 'pdf_viewer_screen.dart';
 
 class StudentDashboardScreen extends StatefulWidget {
   final String studentCode;
@@ -425,6 +428,12 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
             _buildStudentOverviewCard(),
             const SizedBox(height: 16),
 
+            _buildAcademicTrackingCard(),
+            const SizedBox(height: 16),
+
+            _buildCoursesCard(),
+            const SizedBox(height: 16),
+
             _buildLevelForumCard(),
             const SizedBox(height: 16),
 
@@ -730,6 +739,277 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 ),
                 elevation: 0,
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openAcademicTracking() async {
+    final courses = await ApiService.getCourseCatalog(
+      department: widget.department,
+      level: widget.level,
+    );
+    if (!mounted) return;
+
+    if (courses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'لا توجد مواد متاحة لهذه الفرقة حالياً',
+            style: GoogleFonts.cairo(),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final selectedSubject = await showDialog<String>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text(
+            'اختر المادة',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: courses.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final course = courses[index];
+                final subject = (course['subject'] ?? '').toString();
+                return ListTile(
+                  leading: const Icon(LucideIcons.moreVertical),
+                  title: Text(
+                    subject,
+                    textAlign: TextAlign.right,
+                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(
+                    '${widget.department}\n${widget.level}',
+                    textAlign: TextAlign.right,
+                    style: GoogleFonts.cairo(),
+                  ),
+                  onTap: () => Navigator.pop(context, subject),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || selectedSubject == null || selectedSubject.isEmpty) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => StudentAcademicTrackingScreen(
+          studentCode: widget.studentCode,
+          studentName: widget.studentName ?? widget.studentCode,
+          department: widget.department,
+          level: widget.level,
+          subject: selectedSubject,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAcademicTrackingCard() {
+    final theme = Theme.of(context);
+    final latestScore = _latestExamResult == null
+        ? '--'
+        : '${(double.tryParse((_latestExamResult!['score'] ?? 0).toString()) ?? 0).toStringAsFixed(0)}%';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.activity, color: theme.colorScheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'الحضور والدرجات',
+                  style: GoogleFonts.cairo(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: theme.textTheme.bodyLarge?.color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'متابعة أكاديمية مجمعة للحضور والدرجات من مكان واحد',
+            style: GoogleFonts.cairo(
+              fontSize: 12,
+              color: theme.textTheme.bodySmall?.color,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _buildAcademicMiniStat(
+                  icon: LucideIcons.userCheck,
+                  label: 'نسبة الحضور',
+                  value: '${_attendancePercentage.toStringAsFixed(0)}%',
+                  color: Colors.green,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildAcademicMiniStat(
+                  icon: LucideIcons.trophy,
+                  label: 'آخر درجة',
+                  value: latestScore,
+                  color: Colors.blue,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _openAcademicTracking,
+              icon: const Icon(LucideIcons.arrowUpLeft, size: 18),
+              label: Text(
+                'فتح المتابعة الأكاديمية',
+                style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: theme.colorScheme.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCoursesCard() {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: theme.dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.bookCopy, color: theme.colorScheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'المقررات الدراسية',
+                  style: GoogleFonts.cairo(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: theme.textTheme.bodyLarge?.color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'تنظيم المواد كوحدات مستقلة تضم الواجبات والملفات والمتابعة.',
+            style: GoogleFonts.cairo(
+              fontSize: 12,
+              color: theme.textTheme.bodySmall?.color,
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => CourseManagementScreen(
+                      department: widget.department,
+                      level: widget.level,
+                      isTeacher: false,
+                      studentName: widget.studentName,
+                      studentCode: widget.studentCode,
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(LucideIcons.layers, size: 18),
+              label: Text(
+                'فتح المقررات',
+                style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAcademicMiniStat({
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: GoogleFonts.cairo(
+                    fontSize: 11,
+                    color: theme.textTheme.bodySmall?.color,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: GoogleFonts.cairo(
+                    fontWeight: FontWeight.bold,
+                    color: theme.textTheme.bodyLarge?.color,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1155,6 +1435,15 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                       );
                     },
                   ),
+                  _buildMenuItem(
+                    icon: LucideIcons.activity,
+                    title: 'الحضور والدرجات',
+                    isActive: false,
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openAcademicTracking();
+                    },
+                  ),
                   const SizedBox(height: 12),
                   const Divider(),
 
@@ -1184,6 +1473,21 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                       onTap: () =>
                           themeProvider.toggleTheme(!themeProvider.isDarkMode),
                     ),
+                  ),
+                  const Divider(),
+                  _buildMenuItem(
+                    icon: LucideIcons.eye,
+                    title: 'سهولة الوصول',
+                    isActive: false,
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const AccessibilitySettingsScreen(),
+                        ),
+                      );
+                    },
                   ),
                   const Divider(),
                   _buildMenuItem(
@@ -1355,7 +1659,11 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                       ),
                     ),
                     TextButton(
-                      onPressed: () => _openUrl(m.url, materialId: m.id),
+                      onPressed: () => _openUrl(
+                        m.url,
+                        materialId: m.id,
+                        title: m.originalName,
+                      ),
                       child: Text('فتح', style: GoogleFonts.cairo()),
                     ),
                   ],
@@ -1367,7 +1675,11 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     );
   }
 
-  Future<void> _openUrl(String url, {String? materialId}) async {
+  Future<void> _openUrl(
+    String url, {
+    String? materialId,
+    String title = 'مواد المقرر',
+  }) async {
     if (materialId != null && materialId.isNotEmpty) {
       final prefs = await SharedPreferences.getInstance();
       final opened = (prefs.getStringList(_openedMaterialsKey) ?? <String>[])
@@ -1382,7 +1694,20 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         });
       }
     }
-    final full = url.startsWith('http') ? url : '$baseUrl$url';
+    final full = url.startsWith('http') || url.startsWith('data:')
+        ? url
+        : '$baseUrl$url';
+    if (full.startsWith('data:application/pdf') ||
+        full.toLowerCase().contains('.pdf')) {
+      if (!mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PDFViewerScreen(title: title, url: full),
+        ),
+      );
+      return;
+    }
     final uri = Uri.tryParse(full);
     if (uri == null) return;
     await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -1540,6 +1865,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                                     builder: (context) => LevelForumScreen(
                                       levelId: levelId,
                                       levelName: levelName,
+                                      userId: widget.studentCode,
                                       userName: userName,
                                       userRole: 'student',
                                       teacherId: tId,

@@ -9,6 +9,7 @@ import 'manage_students_screen.dart';
 import 'manage_teachers_screen.dart';
 import 'add_announcement_screen.dart';
 import 'manage_schedules_screen.dart';
+import 'question_bank_admin_setup_screen.dart';
 import '../services/data_service.dart';
 import '../widgets/offline_image.dart';
 import 'announcement_detail_screen.dart';
@@ -57,6 +58,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       context,
       MaterialPageRoute(
         builder: (context) => ManageSchedulesScreen(isExam: isExam),
+      ),
+    );
+  }
+
+  void _navigateToQuestionBankSetup() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const QuestionBankAdminSetupScreen(),
       ),
     );
   }
@@ -218,6 +228,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       Colors.purple,
                       _navigateToAddAnnouncement,
                     ),
+                    _buildQuickActionCard(
+                      'بنك الأسئلة',
+                      'فتح المادة ورفع ملفات الأسئلة',
+                      LucideIcons.database,
+                      Colors.indigo,
+                      _navigateToQuestionBankSetup,
+                    ),
                   ];
                   return GridView.builder(
                     shrinkWrap: true,
@@ -281,227 +298,247 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final isDark = theme.brightness == Brightness.dark;
     return Drawer(
       backgroundColor: theme.scaffoldBackgroundColor,
-      child: Column(
-        children: [
-          // Logo Area
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 40),
-            decoration: BoxDecoration(
-              color: isDark ? theme.colorScheme.surface : Colors.transparent,
-            ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
+      child: SafeArea(
+        child: Column(
+          children: [
+            // Logo Area
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+              decoration: BoxDecoration(
+                color: isDark ? theme.colorScheme.surface : Colors.transparent,
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.1),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Consumer<ThemeProvider>(
+                      builder: (context, themeProvider, _) => ColorFiltered(
+                        colorFilter: themeProvider.isDarkMode
+                            ? const ColorFilter.matrix([
+                                -1,
+                                0,
+                                0,
+                                0,
+                                255,
+                                0,
+                                -1,
+                                0,
+                                0,
+                                255,
+                                0,
+                                0,
+                                -1,
+                                0,
+                                255,
+                                0,
+                                0,
+                                0,
+                                1,
+                                0,
+                              ])
+                            : const ColorFilter.mode(
+                                Colors.transparent,
+                                BlendMode.dst,
+                              ),
+                        child: Icon(
+                          LucideIcons.graduationCap,
+                          size: 40,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
                   ),
-                  child: Consumer<ThemeProvider>(
-                    builder: (context, themeProvider, _) => ColorFiltered(
-                      colorFilter: themeProvider.isDarkMode
-                          ? const ColorFilter.matrix([
-                              -1,
-                              0,
-                              0,
-                              0,
-                              255,
-                              0,
-                              -1,
-                              0,
-                              0,
-                              255,
-                              0,
-                              0,
-                              -1,
-                              0,
-                              255,
-                              0,
-                              0,
-                              0,
-                              1,
-                              0,
-                            ])
-                          : const ColorFilter.mode(
-                              Colors.transparent,
-                              BlendMode.dst,
-                            ),
-                      child: Icon(
-                        LucideIcons.graduationCap,
-                        size: 40,
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Consumer<ThemeProvider>(
+                      builder: (context, themeProvider, _) => FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'EduPorta',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: GoogleFonts.cairo(
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                            color: themeProvider.isDarkMode
+                                ? Colors.white
+                                : theme.colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            Divider(color: theme.dividerColor),
+
+            // Menu Items
+            _buildMenuItem(
+              icon: LucideIcons.layoutDashboard,
+              title: 'لوحة المعلومات',
+              isActive: true,
+              onTap: () => Navigator.pop(context),
+            ),
+            _buildMenuItem(
+              icon: LucideIcons.calendarDays,
+              title: 'إدارة الجدول الدراسي',
+              onTap: () {
+                Navigator.pop(context);
+                _navigateToSchedule(false);
+              },
+            ),
+            _buildMenuItem(
+              icon: LucideIcons.fileClock,
+              title: 'إدارة جدول الامتحانات',
+              onTap: () {
+                Navigator.pop(context);
+                _navigateToSchedule(true);
+              },
+            ),
+            _buildMenuItem(
+              icon: LucideIcons.megaphone,
+              title: 'إضافة إعلان',
+              onTap: () {
+                Navigator.pop(context);
+                _navigateToAddAnnouncement();
+              },
+            ),
+            _buildMenuItem(
+              icon: LucideIcons.users,
+              title: 'إدارة الطلاب',
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const ManageStudentsScreen(),
+                  ),
+                );
+              },
+            ),
+            _buildMenuItem(
+              icon: LucideIcons.database,
+              title: 'بنك الأسئلة',
+              onTap: () {
+                Navigator.pop(context);
+                _navigateToQuestionBankSetup();
+              },
+            ),
+            _buildMenuItem(
+              icon: LucideIcons.briefcase,
+              title: 'إدارة المعلمين',
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const ManageTeachersScreen(),
+                  ),
+                );
+              },
+            ),
+
+            const Spacer(),
+
+            // Theme Toggle in Drawer
+            Consumer<ThemeProvider>(
+              builder: (context, themeProvider, _) => ListTile(
+                leading: Icon(
+                  themeProvider.isDarkMode ? LucideIcons.sun : LucideIcons.moon,
+                  color: theme.colorScheme.primary,
+                ),
+                title: Text(
+                  themeProvider.isDarkMode ? 'الوضع الفاتح' : 'الوضع الداكن',
+                  style: GoogleFonts.cairo(
+                    color: theme.textTheme.bodyLarge?.color,
+                  ),
+                ),
+                trailing: Switch(
+                  value: themeProvider.isDarkMode,
+                  onChanged: (value) => themeProvider.toggleTheme(value),
+                  activeThumbColor: theme.colorScheme.primary,
+                ),
+                onTap: () =>
+                    themeProvider.toggleTheme(!themeProvider.isDarkMode),
+              ),
+            ),
+
+            Divider(color: theme.dividerColor),
+
+            // Logout
+            _buildMenuItem(
+              icon: LucideIcons.logOut,
+              title: 'تسجيل الخروج',
+              color: Colors.red,
+              isActive: false,
+              onTap: () {
+                Navigator.pushAndRemoveUntil(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const LoginScreen(userType: 'admin'),
+                  ),
+                  (route) => false,
+                );
+              },
+            ),
+
+            const SizedBox(height: 16),
+
+            // User Profile at bottom
+            Container(
+              padding: const EdgeInsets.all(16),
+              color: isDark
+                  ? theme.colorScheme.surface
+                  : theme.colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.5,
+                    ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: theme.colorScheme.primary.withValues(
+                      alpha: 0.1,
+                    ),
+                    child: Text(
+                      'A',
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
                         color: theme.colorScheme.primary,
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Consumer<ThemeProvider>(
-                  builder: (context, themeProvider, _) => Text(
-                    'EduPorta',
-                    style: GoogleFonts.cairo(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: themeProvider.isDarkMode
-                          ? Colors.white
-                          : theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          Divider(color: theme.dividerColor),
-
-          // Menu Items
-          _buildMenuItem(
-            icon: LucideIcons.layoutDashboard,
-            title: 'لوحة المعلومات',
-            isActive: true,
-            onTap: () => Navigator.pop(context),
-          ),
-          _buildMenuItem(
-            icon: LucideIcons.calendarDays,
-            title: 'إدارة الجدول الدراسي',
-            onTap: () {
-              Navigator.pop(context);
-              _navigateToSchedule(false);
-            },
-          ),
-          _buildMenuItem(
-            icon: LucideIcons.fileClock,
-            title: 'إدارة جدول الامتحانات',
-            onTap: () {
-              Navigator.pop(context);
-              _navigateToSchedule(true);
-            },
-          ),
-          _buildMenuItem(
-            icon: LucideIcons.megaphone,
-            title: 'إضافة إعلان',
-            onTap: () {
-              Navigator.pop(context);
-              _navigateToAddAnnouncement();
-            },
-          ),
-          _buildMenuItem(
-            icon: LucideIcons.users,
-            title: 'إدارة الطلاب',
-            onTap: () {
-              Navigator.pop(context);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const ManageStudentsScreen(),
-                ),
-              );
-            },
-          ),
-          _buildMenuItem(
-            icon: LucideIcons.briefcase,
-            title: 'إدارة المعلمين',
-            onTap: () {
-              Navigator.pop(context);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const ManageTeachersScreen(),
-                ),
-              );
-            },
-          ),
-
-          const Spacer(),
-
-          // Theme Toggle in Drawer
-          Consumer<ThemeProvider>(
-            builder: (context, themeProvider, _) => ListTile(
-              leading: Icon(
-                themeProvider.isDarkMode ? LucideIcons.sun : LucideIcons.moon,
-                color: theme.colorScheme.primary,
-              ),
-              title: Text(
-                themeProvider.isDarkMode ? 'الوضع الفاتح' : 'الوضع الداكن',
-                style: GoogleFonts.cairo(
-                  color: theme.textTheme.bodyLarge?.color,
-                ),
-              ),
-              trailing: Switch(
-                value: themeProvider.isDarkMode,
-                onChanged: (value) => themeProvider.toggleTheme(value),
-                activeThumbColor: theme.colorScheme.primary,
-              ),
-              onTap: () => themeProvider.toggleTheme(!themeProvider.isDarkMode),
-            ),
-          ),
-
-          Divider(color: theme.dividerColor),
-
-          // Logout
-          _buildMenuItem(
-            icon: LucideIcons.logOut,
-            title: 'تسجيل الخروج',
-            color: Colors.red,
-            isActive: false,
-            onTap: () {
-              Navigator.pushAndRemoveUntil(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const LoginScreen(userType: 'admin'),
-                ),
-                (route) => false,
-              );
-            },
-          ),
-
-          const SizedBox(height: 16),
-
-          // User Profile at bottom
-          Container(
-            padding: const EdgeInsets.all(16),
-            color: isDark
-                ? theme.colorScheme.surface
-                : theme.colorScheme.surfaceContainerHighest.withValues(
-                    alpha: 0.5,
-                  ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: theme.colorScheme.primary.withValues(
-                    alpha: 0.1,
-                  ),
-                  child: Text(
-                    'A',
-                    style: GoogleFonts.cairo(
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'المدير العام',
-                      style: GoogleFonts.cairo(
-                        fontWeight: FontWeight.bold,
-                        color: theme.textTheme.bodyLarge?.color,
+                  const SizedBox(width: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'المدير العام',
+                        style: GoogleFonts.cairo(
+                          fontWeight: FontWeight.bold,
+                          color: theme.textTheme.bodyLarge?.color,
+                        ),
                       ),
-                    ),
-                    Text(
-                      'admin',
-                      style: GoogleFonts.cairo(
-                        fontSize: 12,
-                        color: theme.textTheme.bodySmall?.color,
+                      Text(
+                        'admin',
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          color: theme.textTheme.bodySmall?.color,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -11,6 +11,7 @@ import '../services/api_service.dart';
 class StudentMaterialsScreen extends StatefulWidget {
   final String department;
   final String level;
+  final String? subject;
   final String? studentName;
   final String? studentCode;
 
@@ -18,6 +19,7 @@ class StudentMaterialsScreen extends StatefulWidget {
     super.key,
     required this.department,
     required this.level,
+    this.subject,
     this.studentName,
     this.studentCode,
   });
@@ -36,6 +38,7 @@ class _StudentMaterialsScreenState extends State<StudentMaterialsScreen> {
     _dataService.fetchMaterials(
       department: widget.department,
       level: widget.level,
+      subject: widget.subject ?? '',
     );
   }
 
@@ -50,8 +53,11 @@ class _StudentMaterialsScreenState extends State<StudentMaterialsScreen> {
   }
 
   Future<void> _openUrl(String url, String title) async {
-    final full = url.startsWith('http') ? url : '$baseUrl$url';
-    if (full.startsWith('data:application/pdf;base64,')) {
+    final full = url.startsWith('http') || url.startsWith('data:')
+        ? url
+        : '$baseUrl$url';
+    if (full.startsWith('data:application/pdf') ||
+        full.toLowerCase().contains('.pdf')) {
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -213,6 +219,7 @@ class _StudentMaterialsScreenState extends State<StudentMaterialsScreen> {
                                     builder: (context) => LevelForumScreen(
                                       levelId: levelId,
                                       levelName: levelName,
+                                      userId: widget.studentCode ?? userName,
                                       userName: userName,
                                       userRole: 'student',
                                       teacherId: tId,
@@ -240,7 +247,19 @@ class _StudentMaterialsScreenState extends State<StudentMaterialsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final materials = _dataService.materials;
+    final materials = widget.subject == null
+        ? _dataService.materials
+        : _dataService.materials
+              .where((material) => material.subject == widget.subject)
+              .toList();
+    final levelId = '${widget.department}__${widget.level}';
+    final levelName = '${widget.department} - ${widget.level}';
+    final userName =
+        (widget.studentName != null && widget.studentName!.trim().isNotEmpty)
+        ? widget.studentName!.trim()
+        : ((widget.studentCode ?? '').trim().isNotEmpty
+              ? widget.studentCode!.trim()
+              : 'طالب');
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -248,7 +267,9 @@ class _StudentMaterialsScreenState extends State<StudentMaterialsScreen> {
         backgroundColor: theme.colorScheme.surface,
         elevation: 0,
         title: Text(
-          'مواد المقرر',
+          widget.subject != null && widget.subject!.trim().isNotEmpty
+              ? 'مواد ${widget.subject}'
+              : 'مواد المقرر',
           style: GoogleFonts.cairo(
             color: theme.colorScheme.onSurface,
             fontWeight: FontWeight.bold,
@@ -262,136 +283,127 @@ class _StudentMaterialsScreenState extends State<StudentMaterialsScreen> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: materials.isEmpty ? 1 : materials.length,
-        itemBuilder: (context, index) {
-          if (materials.isEmpty) {
-            return Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surface,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-                border: Border.all(color: theme.dividerColor),
-              ),
-              child: Center(
-                child: Text(
-                  'لا توجد مواد حالياً',
-                  style: GoogleFonts.cairo(
-                    color: theme.textTheme.bodySmall?.color,
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () =>
+                    _showTeacherSelectionForForum(levelId, levelName, userName),
+                icon: const Icon(LucideIcons.messagesSquare, size: 18),
+                label: Text(
+                  'دخول منتدى الفرقة',
+                  style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: theme.colorScheme.primary,
+                  side: BorderSide(color: theme.colorScheme.primary),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
               ),
-            );
-          }
-          final m = materials[index];
-          final levelId = '${m.department}__${m.level}';
-          final levelName = '${m.department} - ${m.level}';
-          final userName =
-              (widget.studentName != null &&
-                  widget.studentName!.trim().isNotEmpty)
-              ? widget.studentName!.trim()
-              : ((widget.studentCode ?? '').trim().isNotEmpty
-                    ? widget.studentCode!.trim()
-                    : 'طالب');
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-              border: Border.all(color: theme.dividerColor),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      LucideIcons.fileText,
-                      size: 16,
-                      color: theme.colorScheme.onSurface,
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: materials.isEmpty ? 1 : materials.length,
+              itemBuilder: (context, index) {
+                if (materials.isEmpty) {
+                  return Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.2 : 0.03,
+                          ),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                      border: Border.all(color: theme.dividerColor),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Center(
+                      child: Text(
+                        'لا توجد مواد حالياً',
+                        style: GoogleFonts.cairo(
+                          color: theme.textTheme.bodySmall?.color,
+                        ),
+                      ),
+                    ),
+                  );
+                }
+                final m = materials[index];
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark ? 0.2 : 0.03,
+                        ),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                    border: Border.all(color: theme.dividerColor),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Text(
-                            m.originalName,
-                            style: GoogleFonts.cairo(
-                              fontWeight: FontWeight.bold,
-                              color: theme.textTheme.bodyLarge?.color,
+                          Icon(
+                            LucideIcons.fileText,
+                            size: 16,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  m.originalName,
+                                  style: GoogleFonts.cairo(
+                                    fontWeight: FontWeight.bold,
+                                    color: theme.textTheme.bodyLarge?.color,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'الأستاذ: ${m.teacherName}',
+                                  style: GoogleFonts.cairo(
+                                    color: theme.textTheme.bodySmall?.color,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'الأستاذ: ${m.teacherName}',
-                            style: GoogleFonts.cairo(
-                              color: theme.textTheme.bodySmall?.color,
-                              fontSize: 12,
-                            ),
+                          TextButton(
+                            onPressed: () => _openUrl(m.url, m.originalName),
+                            child: Text('فتح', style: GoogleFonts.cairo()),
                           ),
                         ],
                       ),
-                    ),
-                    TextButton(
-                      onPressed: () => _openUrl(m.url, m.originalName),
-                      child: Text('فتح', style: GoogleFonts.cairo()),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed:
-                            m.level.trim().isEmpty ||
-                                m.department.trim().isEmpty
-                            ? null
-                            : () {
-                                _showTeacherSelectionForForum(
-                                  levelId,
-                                  levelName,
-                                  userName,
-                                );
-                              },
-                        icon: const Icon(LucideIcons.messagesSquare, size: 18),
-                        label: Text(
-                          'دخول منتدى الفرقة',
-                          style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: theme.colorScheme.primary,
-                          side: BorderSide(color: theme.colorScheme.primary),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                );
+              },
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }

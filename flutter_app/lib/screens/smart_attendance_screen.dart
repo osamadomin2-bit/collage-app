@@ -28,7 +28,10 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
   bool _isEnding = false;
   final TextEditingController _lectureIdController = TextEditingController();
   List<Map<String, String>> _attendees = [];
+  String? _attendanceLectureId;
   int _qrRefreshTick = 0;
+  int _attendeeRefreshTick = 0;
+  bool _isRefreshingAttendees = false;
 
   @override
   void initState() {
@@ -42,9 +45,13 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
             AttendanceService.instance.refreshQrPayload();
           }
         }
-        setState(() {
-          _attendees = List.from(AttendanceService.instance.presentStudents);
-        });
+        _attendeeRefreshTick++;
+        if (_attendeeRefreshTick >= 2) {
+          _attendeeRefreshTick = 0;
+          unawaited(_refreshAttendees());
+        } else {
+          setState(() {});
+        }
       }
     });
     _loadActiveSession();
@@ -77,6 +84,8 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
             subjectId: subjectId,
             teacherId: tid,
           );
+          _attendanceLectureId = lectureId;
+          await _refreshAttendees();
           if (mounted) setState(() {});
         }
       }
@@ -113,7 +122,11 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
 
     final lectureId = 'LECTURE-${DateTime.now().millisecondsSinceEpoch}';
     _lectureIdController.text = lectureId;
-    setState(() => _isGenerating = true);
+    setState(() {
+      _isGenerating = true;
+      _attendanceLectureId = lectureId;
+      _attendees = [];
+    });
     try {
       final tid = widget.teacherId.isNotEmpty ? widget.teacherId : 'admin';
       final data = await ApiService.startSession(
@@ -133,6 +146,7 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
         subjectId: widget.subjectId!,
         teacherId: tid,
       );
+      await _refreshAttendees();
     } catch (_) {
       messenger.showSnackBar(
         SnackBar(
@@ -200,6 +214,8 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
       );
 
       AttendanceService.instance.endSession();
+      _attendanceLectureId = lectureId;
+      await _refreshAttendees();
       messenger.showSnackBar(
         SnackBar(
           content: Text(
@@ -221,6 +237,40 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
       );
     }
     if (mounted) setState(() => _isEnding = false);
+  }
+
+  Future<void> _refreshAttendees() async {
+    final lectureId =
+        _attendanceLectureId ?? AttendanceService.instance.currentLectureId;
+    if (lectureId == null || lectureId.isEmpty || _isRefreshingAttendees) {
+      return;
+    }
+    _isRefreshingAttendees = true;
+    try {
+      final rows = await ApiService.getAttendanceByLecture(lectureId);
+      final attendees = rows.map((row) {
+        return {
+          'name': (row['studentName'] ?? row['name'] ?? '').toString(),
+          'code': (row['studentCode'] ?? row['code'] ?? '').toString(),
+          'department': (row['department'] ?? '').toString(),
+          'level': (row['level'] ?? '').toString(),
+          'status': (row['status'] ?? 'Present').toString(),
+          'time': (row['timestamp'] ?? row['joinTime'] ?? '').toString(),
+        };
+      }).toList();
+      if (!mounted) return;
+      setState(() {
+        _attendees = attendees;
+      });
+    } finally {
+      _isRefreshingAttendees = false;
+    }
+  }
+
+  String _formatAttendeeTime(String? raw) {
+    final parsed = DateTime.tryParse(raw ?? '');
+    if (parsed == null) return '';
+    return parsed.toLocal().toString().split(' ')[1].substring(0, 5);
   }
 
   @override
@@ -432,7 +482,11 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
                                 const Icon(LucideIcons.refreshCw, size: 20),
                                 const SizedBox(width: 8),
                                 Text(
-                                  'توليد رمز جديد',
+                                  AttendanceService.instance.isSessionActive
+                                      ? 'توليد رمز جديد'
+                                      : _attendees.isNotEmpty
+                                      ? 'إعادة المحاضرة'
+                                      : 'توليد رمز جديد',
                                   style: GoogleFonts.cairo(
                                     fontSize: 16,
                                     fontWeight: FontWeight.bold,
@@ -448,16 +502,28 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
 
             const SizedBox(height: 24),
 
-            if (AttendanceService.instance.isSessionActive)
+            if (AttendanceService.instance.isSessionActive ||
+                _attendees.isNotEmpty)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'الطلاب الحاضرون (${_attendees.length})',
-                    style: GoogleFonts.cairo(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'الطلاب الحاضرون (${_attendees.length})',
+                          style: GoogleFonts.cairo(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'تحديث القائمة',
+                        onPressed: _refreshAttendees,
+                        icon: const Icon(LucideIcons.refreshCw),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   if (_attendees.isEmpty)
@@ -500,11 +566,7 @@ class _SmartAttendanceScreenState extends State<SmartAttendanceScreen> {
                               style: GoogleFonts.cairo(fontSize: 12),
                             ),
                             trailing: Text(
-                              DateTime.parse(student['time']!)
-                                  .toLocal()
-                                  .toString()
-                                  .split(' ')[1]
-                                  .substring(0, 5),
+                              _formatAttendeeTime(student['time']),
                               style: GoogleFonts.cairo(
                                 fontSize: 12,
                                 color: theme.textTheme.bodySmall?.color,

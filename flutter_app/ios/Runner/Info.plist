@@ -46,6 +46,8 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>نستخدم الكاميرا لمسح باركود الكارنيه لتسجيل الدخول والحضور</string>
+	<string>نستخدم الكاميرا لمسح الباركود وتشغيل فيديو المحاضرات داخل التطبيق</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>نستخدم الميكروفون لتشغيل الصوت داخل محاضرات الفيديو</string>
 </dict>
 </plist>

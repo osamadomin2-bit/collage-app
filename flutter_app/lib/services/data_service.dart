@@ -84,6 +84,9 @@ class Assignment {
   final String description;
   final String deadline;
   final String? pdfUrl;
+  final double maxGrade;
+  final String rubric;
+  final bool allowResubmission;
   final String department;
   final String level;
   final String subject;
@@ -96,6 +99,9 @@ class Assignment {
     required this.description,
     required this.deadline,
     this.pdfUrl,
+    this.maxGrade = 100,
+    this.rubric = '',
+    this.allowResubmission = true,
     required this.department,
     required this.level,
     required this.subject,
@@ -110,6 +116,9 @@ class Assignment {
       description: map['description'] ?? '',
       deadline: map['deadline'] ?? '',
       pdfUrl: map['pdfUrl'],
+      maxGrade: double.tryParse((map['maxGrade'] ?? 100).toString()) ?? 100,
+      rubric: (map['rubric'] ?? '').toString(),
+      allowResubmission: (map['allowResubmission'] ?? true) == true,
       department: map['department'] ?? '',
       level: map['level'] ?? '',
       subject: map['subject'] ?? '',
@@ -129,6 +138,10 @@ class AssignmentSubmission {
   final String submittedAt;
   final double? grade;
   final String? feedback;
+  final int attemptNumber;
+  final String status;
+  final String? gradedAt;
+  final String rubricNote;
 
   AssignmentSubmission({
     required this.id,
@@ -140,6 +153,10 @@ class AssignmentSubmission {
     required this.submittedAt,
     this.grade,
     this.feedback,
+    this.attemptNumber = 1,
+    this.status = 'submitted',
+    this.gradedAt,
+    this.rubricNote = '',
   });
 
   factory AssignmentSubmission.fromMap(Map<String, dynamic> map) {
@@ -155,6 +172,10 @@ class AssignmentSubmission {
           ? double.tryParse(map['grade'].toString())
           : null,
       feedback: map['feedback'],
+      attemptNumber: int.tryParse((map['attemptNumber'] ?? 1).toString()) ?? 1,
+      status: (map['status'] ?? 'submitted').toString(),
+      gradedAt: map['gradedAt']?.toString(),
+      rubricNote: (map['rubricNote'] ?? '').toString(),
     );
   }
 }
@@ -358,6 +379,40 @@ class DataService {
   int _unreadNotificationsCount = 0;
   int get unreadNotificationsCount => _unreadNotificationsCount;
 
+  static const Duration _screenCacheTtl = Duration(seconds: 45);
+  final Map<String, DateTime> _lastFetchAt = {};
+  final Map<String, Future<void>> _inFlightFetches = {};
+
+  bool _isFresh(String key) {
+    final last = _lastFetchAt[key];
+    return last != null && DateTime.now().difference(last) < _screenCacheTtl;
+  }
+
+  Future<void> _cachedFetch(
+    String key,
+    Future<void> Function() loader, {
+    bool force = false,
+  }) async {
+    if (!force && _isFresh(key)) return;
+    final current = _inFlightFetches[key];
+    if (current != null) return current;
+
+    final future = loader().whenComplete(() {
+      _inFlightFetches.remove(key);
+    });
+    _inFlightFetches[key] = future;
+    await future;
+    _lastFetchAt[key] = DateTime.now();
+  }
+
+  void _invalidateCache([String? prefix]) {
+    if (prefix == null) {
+      _lastFetchAt.clear();
+      return;
+    }
+    _lastFetchAt.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
   void addListener(VoidCallback listener) {
     if (_listeners.contains(listener)) return;
     _listeners.add(listener);
@@ -396,13 +451,15 @@ class DataService {
   }
 
   Future<void> fetchLibraryBooks() async {
-    try {
-      final rows = await ApiService.getLibraryBooks();
-      _libraryBooks
-        ..clear()
-        ..addAll(rows.map((m) => LibraryBook.fromMap(m)));
-      _notifyListeners();
-    } catch (_) {}
+    await _cachedFetch('library', () async {
+      try {
+        final rows = await ApiService.getLibraryBooks();
+        _libraryBooks
+          ..clear()
+          ..addAll(rows.map((m) => LibraryBook.fromMap(m)));
+        _notifyListeners();
+      } catch (_) {}
+    });
   }
 
   List<LibraryBook> get libraryBooks => List.unmodifiable(_libraryBooks);
@@ -454,16 +511,18 @@ class DataService {
     required String department,
     required String level,
   }) async {
-    try {
-      final rows = await ApiService.getAssignments(
-        department: department,
-        level: level,
-      );
-      _assignments
-        ..clear()
-        ..addAll(rows.map((m) => Assignment.fromMap(m)));
-      _notifyListeners();
-    } catch (_) {}
+    await _cachedFetch('assignments:$department:$level', () async {
+      try {
+        final rows = await ApiService.getAssignments(
+          department: department,
+          level: level,
+        );
+        _assignments
+          ..clear()
+          ..addAll(rows.map((m) => Assignment.fromMap(m)));
+        _notifyListeners();
+      } catch (_) {}
+    });
   }
 
   Future<void> fetchSubmissions(String assignmentId) async {
@@ -500,6 +559,9 @@ class DataService {
     required String level,
     required String subject,
     required String teacherName,
+    double maxGrade = 100,
+    String rubric = '',
+    bool allowResubmission = true,
     String? pdfUrl,
     Uint8List? fileBytes,
     String? fileName,
@@ -512,12 +574,16 @@ class DataService {
       'level': level,
       'subject': subject,
       'teacherName': teacherName,
+      'maxGrade': maxGrade,
+      'rubric': rubric,
+      'allowResubmission': allowResubmission,
       'pdfUrl': pdfUrl,
       'fileBytes': fileBytes,
       'fileName': fileName,
       'createdAt': DateTime.now().toIso8601String(),
     };
     await ApiService.addAssignment(payload);
+    _invalidateCache('assignments:');
     unawaited(fetchAssignments(department: department, level: level));
   }
 
@@ -528,6 +594,7 @@ class DataService {
     required String fileUrl,
     String? contentText,
     Uint8List? fileBytes,
+    int attemptNumber = 1,
   }) async {
     final payload = {
       'assignmentId': assignmentId,
@@ -535,6 +602,8 @@ class DataService {
       'studentName': studentName,
       'fileUrl': fileUrl,
       'contentText': contentText,
+      'attemptNumber': attemptNumber,
+      'status': 'submitted',
       'fileBytes': fileBytes, // Pass bytes to API
       'submittedAt': DateTime.now().toIso8601String(),
     };
@@ -545,8 +614,14 @@ class DataService {
     required String submissionId,
     required double grade,
     required String feedback,
+    String rubricNote = '',
   }) async {
-    await ApiService.gradeSubmission(submissionId, grade, feedback);
+    await ApiService.gradeSubmission(
+      submissionId,
+      grade,
+      feedback,
+      rubricNote: rubricNote,
+    );
   }
 
   List<Assignment> get assignments => List.unmodifiable(_assignments);
@@ -656,6 +731,12 @@ class DataService {
   }
 
   Future<void> fetchAnnouncements({String? levelId}) async {
+    final cacheKey = 'announcements:${levelId ?? 'all'}';
+    if (_isFresh(cacheKey)) return;
+    final current = _inFlightFetches[cacheKey];
+    if (current != null) return current;
+    final completer = Completer<void>();
+    _inFlightFetches[cacheKey] = completer.future;
     try {
       final rows = await ApiService.getAnnouncements(levelId: levelId);
       _announcements
@@ -675,20 +756,25 @@ class DataService {
           ),
         );
       _notifyListeners();
+      _lastFetchAt[cacheKey] = DateTime.now();
     } catch (_) {}
+    _inFlightFetches.remove(cacheKey);
+    if (!completer.isCompleted) completer.complete();
   }
 
   // Exams
   List<ExamItem> get exams => List.unmodifiable(_exams);
 
   Future<void> fetchExams() async {
-    try {
-      final rows = await ApiService.getExams();
-      _exams
-        ..clear()
-        ..addAll(rows.map((m) => ExamItem.fromMap(m)));
-      _notifyListeners();
-    } catch (_) {}
+    await _cachedFetch('exams', () async {
+      try {
+        final rows = await ApiService.getExams();
+        _exams
+          ..clear()
+          ..addAll(rows.map((m) => ExamItem.fromMap(m)));
+        _notifyListeners();
+      } catch (_) {}
+    });
   }
 
   Future<void> addExam({
@@ -716,6 +802,7 @@ class DataService {
       'isFromBank': isFromBank,
     };
     final id = await ApiService.addExam(payload);
+    _invalidateCache('exams');
     _exams.insert(
       0,
       ExamItem(
@@ -760,6 +847,7 @@ class DataService {
       'durationMinutes': durationMinutes,
       'isFromBank': isFromBank,
     });
+    _invalidateCache('exams');
     final idx = _exams.indexWhere((e) => e.id == id);
     if (idx != -1) {
       _exams[idx] = ExamItem(
@@ -783,6 +871,7 @@ class DataService {
 
   Future<void> deleteExam(String id) async {
     await ApiService.deleteExam(id);
+    _invalidateCache('exams');
     _exams.removeWhere((e) => e.id == id);
     _notifyListeners();
   }
@@ -792,6 +881,7 @@ class DataService {
 
   Future<void> addAnnouncement(Announcement announcement) async {
     final resp = await ApiService.addAnnouncement(announcement.toMap());
+    _invalidateCache('announcements:');
     final id = (resp['id'] ?? '').toString();
     final imageUrl = (resp['imageUrl'] ?? '').toString();
     _announcements.insert(0, announcement.copyWith(id: id, imageUrl: imageUrl));
@@ -800,6 +890,7 @@ class DataService {
 
   Future<void> deleteAnnouncement(String id) async {
     await ApiService.deleteAnnouncement(id);
+    _invalidateCache('announcements:');
     _announcements.removeWhere((a) => a.id == id);
     _notifyListeners();
   }
@@ -852,6 +943,7 @@ class DataService {
         'imageUrl': item.imageUrl,
         'isExam': item.isExam,
       });
+      _invalidateCache('schedules:');
       await fetchSchedules(department: item.department, level: item.level);
     } catch (e) {
       debugPrint("Error adding schedule: $e");
@@ -866,6 +958,7 @@ class DataService {
     String level,
   ) async {
     await ApiService.deleteSchedule(id);
+    _invalidateCache('schedules:');
     await fetchSchedules(department: department, level: level);
   }
 
@@ -877,6 +970,7 @@ class DataService {
   ) async {
     try {
       await ApiService.updateSchedule(id, payload);
+      _invalidateCache('schedules:');
       await fetchSchedules(department: department, level: level);
     } catch (e) {
       debugPrint("Error updating schedule item: $e");
@@ -888,30 +982,32 @@ class DataService {
     required String department,
     required String level,
   }) async {
-    try {
-      final rows = await ApiService.getSchedules(department, level);
-      final items = rows.map(
-        (m) => ScheduleItem(
-          id: (m['id'] ?? '').toString(),
-          subject: (m['subject'] ?? m['imageName'] ?? '').toString(),
-          day: (m['day'] ?? '').toString(),
-          date: (m['date'] ?? '').toString(),
-          time: (m['time'] ?? '').toString(),
-          location: (m['location'] ?? '').toString(),
-          department: (m['department'] ?? '').toString(),
-          level: (m['level'] ?? '').toString(),
-          imageUrl: (m['imageUrl'] ?? '').toString(),
-          isExam: (m['isExam'] ?? false),
-        ),
-      );
-      _academicSchedules
-        ..clear()
-        ..addAll(items.where((i) => !i.isExam));
-      _examSchedules
-        ..clear()
-        ..addAll(items.where((i) => i.isExam));
-      _notifyListeners();
-    } catch (_) {}
+    await _cachedFetch('schedules:$department:$level', () async {
+      try {
+        final rows = await ApiService.getSchedules(department, level);
+        final items = rows.map(
+          (m) => ScheduleItem(
+            id: (m['id'] ?? '').toString(),
+            subject: (m['subject'] ?? m['imageName'] ?? '').toString(),
+            day: (m['day'] ?? '').toString(),
+            date: (m['date'] ?? '').toString(),
+            time: (m['time'] ?? '').toString(),
+            location: (m['location'] ?? '').toString(),
+            department: (m['department'] ?? '').toString(),
+            level: (m['level'] ?? '').toString(),
+            imageUrl: (m['imageUrl'] ?? '').toString(),
+            isExam: (m['isExam'] ?? false),
+          ),
+        );
+        _academicSchedules
+          ..clear()
+          ..addAll(items.where((i) => !i.isExam));
+        _examSchedules
+          ..clear()
+          ..addAll(items.where((i) => i.isExam));
+        _notifyListeners();
+      } catch (_) {}
+    });
   }
 
   // Materials Methods
@@ -922,30 +1018,32 @@ class DataService {
     String level = '',
     String subject = '',
   }) async {
-    try {
-      final rows = await ApiService.getMaterials(
-        department: department,
-        level: level,
-        subject: subject,
-      );
-      _materials
-        ..clear()
-        ..addAll(
-          rows.map(
-            (m) => MaterialItem(
-              id: (m['_id'] ?? m['id'] ?? '').toString(),
-              url: (m['url'] ?? '').toString(),
-              originalName: (m['originalName'] ?? '').toString(),
-              department: (m['department'] ?? '').toString(),
-              level: (m['level'] ?? '').toString(),
-              subject: (m['subject'] ?? '').toString(),
-              teacherName: (m['teacherName'] ?? '').toString(),
-              uploadedAt: (m['uploadedAt'] ?? '').toString(),
-            ),
-          ),
+    await _cachedFetch('materials:$department:$level:$subject', () async {
+      try {
+        final rows = await ApiService.getMaterials(
+          department: department,
+          level: level,
+          subject: subject,
         );
-      _notifyListeners();
-    } catch (_) {}
+        _materials
+          ..clear()
+          ..addAll(
+            rows.map(
+              (m) => MaterialItem(
+                id: (m['_id'] ?? m['id'] ?? '').toString(),
+                url: (m['url'] ?? '').toString(),
+                originalName: (m['originalName'] ?? '').toString(),
+                department: (m['department'] ?? '').toString(),
+                level: (m['level'] ?? '').toString(),
+                subject: (m['subject'] ?? '').toString(),
+                teacherName: (m['teacherName'] ?? '').toString(),
+                uploadedAt: (m['uploadedAt'] ?? '').toString(),
+              ),
+            ),
+          );
+        _notifyListeners();
+      } catch (_) {}
+    });
   }
 
   Future<void> addMaterial({
@@ -964,6 +1062,7 @@ class DataService {
       fileName: fileName,
       fileBase64: fileBase64,
     );
+    _invalidateCache('materials:');
     unawaited(
       fetchMaterials(department: department, level: level, subject: subject),
     );
@@ -971,6 +1070,7 @@ class DataService {
 
   Future<void> deleteMaterial(String id) async {
     await ApiService.deleteMaterial(id);
+    _invalidateCache('materials:');
     _materials.removeWhere((m) => m.id == id);
     _notifyListeners();
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
@@ -6,11 +7,13 @@ import '../services/api_service.dart';
 class CumulativeAttendanceReportScreen extends StatefulWidget {
   final String levelId;
   final String teacherId;
+  final String? subject;
 
   const CumulativeAttendanceReportScreen({
     super.key,
     required this.levelId,
     required this.teacherId,
+    this.subject,
   });
 
   @override
@@ -32,7 +35,10 @@ class _CumulativeAttendanceReportScreenState
   Future<void> _loadReport() async {
     setState(() => _loading = true);
     try {
-      final data = await ApiService.getCumulativeAttendance(widget.levelId);
+      final data = await ApiService.getDetailedAttendanceReport(
+        widget.levelId,
+        subject: widget.subject,
+      );
       if (mounted) {
         setState(() {
           _reportData = data;
@@ -57,7 +63,9 @@ class _CumulativeAttendanceReportScreenState
           backgroundColor: theme.colorScheme.surface,
           elevation: 0,
           title: Text(
-            'تقرير حصاد السنة - ${widget.levelId.replaceAll('__', ' - ')}',
+            widget.subject?.trim().isNotEmpty == true
+                ? 'تقرير حصاد السنة - ${widget.subject}'
+                : 'تقرير حصاد السنة - ${widget.levelId.replaceAll('__', ' - ')}',
             style: GoogleFonts.cairo(
               color: theme.colorScheme.onSurface,
               fontWeight: FontWeight.bold,
@@ -75,6 +83,10 @@ class _CumulativeAttendanceReportScreenState
             IconButton(
               icon: const Icon(LucideIcons.refreshCw),
               onPressed: _loadReport,
+            ),
+            IconButton(
+              icon: const Icon(LucideIcons.clipboardCopy),
+              onPressed: _reportData.isEmpty ? null : _copyReport,
             ),
           ],
         ),
@@ -119,6 +131,11 @@ class _CumulativeAttendanceReportScreenState
                                     : 0)
                                 .toString(),
                             LucideIcons.bookOpen,
+                          ),
+                          _buildSummaryItem(
+                            'متوسط الالتزام',
+                            '${_averagePercentage().toStringAsFixed(0)}%',
+                            LucideIcons.activity,
                           ),
                         ],
                       ),
@@ -181,6 +198,30 @@ class _CumulativeAttendanceReportScreenState
                                   ),
                                 ),
                               ),
+                              DataColumn(
+                                label: Text(
+                                  'الدقائق',
+                                  style: GoogleFonts.cairo(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'إعادة الدخول',
+                                  style: GoogleFonts.cairo(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'الحالة',
+                                  style: GoogleFonts.cairo(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
                             ],
                             rows: _reportData.map((s) {
                               final double percentage = (s['percentage'] as num)
@@ -188,8 +229,9 @@ class _CumulativeAttendanceReportScreenState
                               Color statusColor = Colors.green;
                               if (percentage < 50) {
                                 statusColor = Colors.red;
-                              } else if (percentage < 75)
+                              } else if (percentage < 75) {
                                 statusColor = Colors.orange;
+                              }
 
                               return DataRow(
                                 cells: [
@@ -233,6 +275,28 @@ class _CumulativeAttendanceReportScreenState
                                       ),
                                     ),
                                   ),
+                                  DataCell(
+                                    Text(
+                                      ((s['attendanceMinutes'] ?? 0) as num)
+                                          .toStringAsFixed(0),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Text(
+                                      (s['rejoinCount'] ?? 0).toString(),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Text(
+                                      (s['status'] ?? '').toString(),
+                                      style: GoogleFonts.cairo(
+                                        color: statusColor,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               );
                             }).toList(),
@@ -243,6 +307,35 @@ class _CumulativeAttendanceReportScreenState
                   ],
                 ),
               ),
+      ),
+    );
+  }
+
+  double _averagePercentage() {
+    if (_reportData.isEmpty) return 0;
+    final total = _reportData.fold<double>(
+      0,
+      (sum, row) =>
+          sum + (double.tryParse((row['percentage'] ?? 0).toString()) ?? 0),
+    );
+    return total / _reportData.length;
+  }
+
+  Future<void> _copyReport() async {
+    final title = widget.subject?.trim().isNotEmpty == true
+        ? '${widget.levelId.replaceAll('__', ' - ')} - ${widget.subject}'
+        : widget.levelId.replaceAll('__', ' - ');
+    final buffer = StringBuffer('تقرير الحضور - $title\n');
+    for (final row in _reportData) {
+      buffer.writeln(
+        '${row['studentName']} | حضور: ${row['presentCount']}/${row['totalLectures']} | نسبة: ${double.tryParse((row['percentage'] ?? 0).toString())?.toStringAsFixed(1) ?? '0'}% | دقائق: ${((row['attendanceMinutes'] ?? 0) as num).toStringAsFixed(0)} | إعادة دخول: ${row['rejoinCount'] ?? 0}',
+      );
+    }
+    await Clipboard.setData(ClipboardData(text: buffer.toString()));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('تم نسخ تقرير الحضور', style: GoogleFonts.cairo()),
       ),
     );
   }

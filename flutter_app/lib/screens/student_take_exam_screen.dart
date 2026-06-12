@@ -1,10 +1,15 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:provider/provider.dart';
+
 import '../constants/theme.dart';
+import '../providers/accessibility_provider.dart';
 import '../services/api_service.dart';
 import '../services/data_service.dart';
+import '../widgets/accessible_action.dart';
 import 'student_dashboard_screen.dart';
 
 class StudentTakeExamScreen extends StatefulWidget {
@@ -112,7 +117,6 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
     _isSubmitted = true;
     _timer?.cancel();
 
-    // Score 0 due to cheating
     try {
       await ApiService.addExamResult({
         'studentCode': widget.studentCode,
@@ -148,7 +152,7 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
           actions: [
             TextButton(
               onPressed: () {
-                Navigator.pop(context); // Close dialog
+                Navigator.pop(context);
                 Navigator.of(context).pushAndRemoveUntil(
                   MaterialPageRoute(
                     builder: (context) => StudentDashboardScreen(
@@ -222,10 +226,8 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
         ];
       }
 
-      // Shuffle questions
       qs.shuffle();
 
-      // For each MCQ, shuffle options while maintaining correct answer
       for (var q in qs) {
         if (q['type'] == 'mcq') {
           final options = List<String>.from(q['options'] ?? []);
@@ -322,7 +324,6 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
 
     if (!mounted) return;
 
-    // Clear stack and go to dashboard
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
         builder: (context) => StudentDashboardScreen(
@@ -344,6 +345,16 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
 
   @override
   Widget build(BuildContext context) {
+    final screenReaderHintsEnabled = context.select<AccessibilityProvider, bool>(
+      (provider) => provider.screenReaderHintsEnabled,
+    );
+    final hearingSupportEnabled = context.select<AccessibilityProvider, bool>(
+      (provider) => provider.hearingSupportEnabled,
+    );
+    final visualAlertsEnabled = context.select<AccessibilityProvider, bool>(
+      (provider) => provider.visualAlertsEnabled,
+    );
+
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -351,42 +362,45 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
         appBar: AppBar(
           backgroundColor: context.appSurface,
           elevation: 0,
-          leading: IconButton(
-            icon: Icon(LucideIcons.arrowRight, color: context.appText),
-            onPressed: () {
-              showDialog(
-                context: context,
-                builder: (context) => Directionality(
-                  textDirection: TextDirection.rtl,
-                  child: AlertDialog(
-                    title: Text(
-                      'تنبيه',
-                      style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-                    ),
-                    content: Text(
-                      'هل أنت متأكد من الخروج؟ سيتم تسليم إجاباتك الحالية.',
-                      style: GoogleFonts.cairo(),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: Text('إلغاء', style: GoogleFonts.cairo()),
+          leading: AccessibleAction(
+            label: 'الخروج من الاختبار وتسليم الإجابات الحالية',
+            child: IconButton(
+              icon: Icon(LucideIcons.arrowRight, color: context.appText),
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (context) => Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: AlertDialog(
+                      title: Text(
+                        'تنبيه',
+                        style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
                       ),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.pop(context);
-                          _submitExam();
-                        },
-                        child: Text(
-                          'خروج وتسليم',
-                          style: GoogleFonts.cairo(color: Colors.red),
+                      content: Text(
+                        'هل أنت متأكد من الخروج؟ سيتم تسليم إجاباتك الحالية.',
+                        style: GoogleFonts.cairo(),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: Text('إلغاء', style: GoogleFonts.cairo()),
                         ),
-                      ),
-                    ],
+                        TextButton(
+                          onPressed: () {
+                            Navigator.pop(context);
+                            _submitExam();
+                          },
+                          child: Text(
+                            'خروج وتسليم',
+                            style: GoogleFonts.cairo(color: Colors.red),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -412,6 +426,18 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
             ],
           ),
           actions: [
+            if (screenReaderHintsEnabled)
+              AccessibleAction(
+                label: 'قراءة حالة الاختبار الحالية',
+                child: IconButton(
+                  tooltip: 'قراءة الحالة',
+                  onPressed: () => AccessibleAction.announce(
+                    context,
+                    'اختبار ${widget.exam.subject}. الوقت المتبقي ${_formatTime(_secondsRemaining)}. تمت الإجابة على ${_answers.length} من ${_questions.length} سؤال.',
+                  ),
+                  icon: Icon(LucideIcons.volume2, color: context.appText),
+                ),
+              ),
             Container(
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -433,6 +459,47 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
         ),
         body: Column(
           children: [
+            if (hearingSupportEnabled && visualAlertsEnabled)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _secondsRemaining < 60
+                      ? Colors.red.withValues(alpha: 0.12)
+                      : Colors.indigo.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _secondsRemaining < 60
+                        ? Colors.red.withValues(alpha: 0.35)
+                        : Colors.indigo.withValues(alpha: 0.28),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _secondsRemaining < 60
+                          ? LucideIcons.timerReset
+                          : LucideIcons.info,
+                      color: _secondsRemaining < 60
+                          ? Colors.red
+                          : Colors.indigo,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _secondsRemaining < 60
+                            ? 'الوقت المتبقي أقل من دقيقة. راجع إجاباتك بسرعة.'
+                            : 'يمكنك متابعة الأسئلة والوقت من المؤشرات النصية أعلى الشاشة.',
+                        style: GoogleFonts.cairo(
+                          fontWeight: FontWeight.w700,
+                          color: context.appText,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             LinearProgressIndicator(
               value: _questions.isEmpty
                   ? 0
@@ -453,49 +520,66 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
                   final options = List<String>.from(
                     (q['options'] ?? []).map((e) => e.toString()),
                   );
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    elevation: 2,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              CircleAvatar(
-                                radius: 12,
-                                backgroundColor: AppColors.primary,
-                                child: Text(
-                                  '${i + 1}',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
+                  return AccessibleAction(
+                    label: 'السؤال رقم ${i + 1}. $title',
+                    child: Card(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      elevation: 2,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                CircleAvatar(
+                                  radius: 12,
+                                  backgroundColor: AppColors.primary,
+                                  child: Text(
+                                    '${i + 1}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  title,
-                                  style: GoogleFonts.cairo(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    style: GoogleFonts.cairo(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          if (type == 'tf')
-                            _buildTFOptions(i)
-                          else
-                            _buildMCQOptions(i, options),
-                        ],
+                                AccessibleAction(
+                                  label: 'قراءة السؤال رقم ${i + 1}',
+                                  child: IconButton(
+                                    tooltip: 'قراءة السؤال',
+                                    onPressed: () => AccessibleAction.announce(
+                                      context,
+                                      'السؤال رقم ${i + 1}. $title',
+                                    ),
+                                    icon: const Icon(
+                                      LucideIcons.volume2,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            if (type == 'tf')
+                              _buildTFOptions(i)
+                            else
+                              _buildMCQOptions(i, options),
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -576,56 +660,59 @@ class _StudentTakeExamScreenState extends State<StudentTakeExamScreen>
     required ValueChanged<dynamic> onChanged,
   }) {
     final isSelected = value == groupValue;
-    return InkWell(
-      onTap: () => onChanged(value),
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? AppColors.primary.withValues(alpha: 0.05)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isSelected ? AppColors.primary : AppColors.inputBorder,
+    return AccessibleAction(
+      label: 'خيار إجابة $title${isSelected ? '. محدد حالياً' : ''}',
+      child: InkWell(
+        onTap: () => onChanged(value),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? AppColors.primary.withValues(alpha: 0.05)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected ? AppColors.primary : AppColors.inputBorder,
+            ),
           ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: isSelected ? AppColors.primary : context.appTextLight,
-                  width: 2,
+          child: Row(
+            children: [
+              Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isSelected ? AppColors.primary : context.appTextLight,
+                    width: 2,
+                  ),
                 ),
-              ),
-              child: isSelected
-                  ? Center(
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: AppColors.primary,
+                child: isSelected
+                    ? Center(
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppColors.primary,
+                          ),
                         ),
-                      ),
-                    )
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                title,
-                style: GoogleFonts.cairo(
-                  color: isSelected ? AppColors.primary : context.appText,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: GoogleFonts.cairo(
+                    color: isSelected ? AppColors.primary : context.appText,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

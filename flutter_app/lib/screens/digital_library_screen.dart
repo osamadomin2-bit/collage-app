@@ -50,12 +50,8 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
     final prefs = await SharedPreferences.getInstance();
     // Check for teacher or admin session
     final teacherId = prefs.getString('teacher_id');
-    final teacherName =
-        prefs.getString('teacher_session_username') ??
-        prefs.getString('teacher_username');
-    final adminName =
-        prefs.getString('admin_session_username') ??
-        prefs.getString('admin_username');
+    final teacherName = prefs.getString('teacher_session_username');
+    final adminName = prefs.getString('admin_session_username');
 
     if (mounted) {
       setState(() {
@@ -198,7 +194,6 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
     LibraryMediaType selectedType = LibraryMediaType.BOOK;
     final titleController = TextEditingController();
     final descriptionController = TextEditingController();
-    final urlController = TextEditingController();
     PlatformFile? pickedFile;
     bool isUploading = false;
     double uploadProgress = 0.0;
@@ -265,13 +260,6 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
                           style: GoogleFonts.cairo(),
                         ),
                       ),
-                      DropdownMenuItem(
-                        value: LibraryMediaType.VIDEO_LINK,
-                        child: Text(
-                          'رابط فيديو خارجي',
-                          style: GoogleFonts.cairo(),
-                        ),
-                      ),
                     ],
                     onChanged: (v) => setDialogState(() {
                       selectedType = v!;
@@ -308,19 +296,7 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  if (selectedType == LibraryMediaType.VIDEO_LINK)
-                    TextField(
-                      controller: urlController,
-                      decoration: InputDecoration(
-                        labelText: 'رابط الفيديو',
-                        hintText: 'https://youtube.com/...',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        prefixIcon: const Icon(LucideIcons.link),
-                      ),
-                    )
-                  else ...[
+                  ...[
                     if (pickedFile == null)
                       OutlinedButton.icon(
                         onPressed: () async {
@@ -339,7 +315,7 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    'حجم الملف كبير. أقصى حجم مسموح 8 ميجابايت. للفيديوهات الكبيرة استخدم رابط فيديو.',
+                                    'حجم الملف كبير. أقصى حجم مسموح 8 ميجابايت.',
                                     style: GoogleFonts.cairo(),
                                   ),
                                   backgroundColor: Colors.orange,
@@ -437,21 +413,7 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
                               );
                               return;
                             }
-                            if (selectedType == LibraryMediaType.VIDEO_LINK &&
-                                urlController.text.trim().isEmpty) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'يرجى إدخال رابط الفيديو',
-                                    style: GoogleFonts.cairo(),
-                                  ),
-                                  backgroundColor: Colors.orange,
-                                ),
-                              );
-                              return;
-                            }
-                            if (selectedType != LibraryMediaType.VIDEO_LINK &&
-                                pickedFile == null) {
+                            if (pickedFile == null) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
@@ -465,10 +427,8 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
                             }
                             setDialogState(() => isUploading = true);
                             try {
-                              String finalUrl =
-                                  selectedType == LibraryMediaType.VIDEO_LINK
-                                  ? urlController.text.trim()
-                                  : 'local-upload-${pickedFile?.name}';
+                              final finalUrl =
+                                  'local-upload-${pickedFile?.name}';
 
                               await ApiService.addLibraryBook({
                                 'title': titleController.text.trim(),
@@ -478,9 +438,8 @@ class _DigitalLibraryScreenState extends State<DigitalLibraryScreen>
                                     .trim(),
                                 'url': finalUrl,
                                 'mediaType': selectedType.name,
-                                'size': pickedFile != null
-                                    ? '${(pickedFile!.size / (1024 * 1024)).toStringAsFixed(2)} MB'
-                                    : 'رابط خارجي',
+                                'size':
+                                    '${(pickedFile!.size / (1024 * 1024)).toStringAsFixed(2)} MB',
                                 'thumbnail':
                                     'https://via.placeholder.com/150x200?text=${selectedType.name}',
                                 'teacherId': _currentTeacherId,

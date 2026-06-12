@@ -20,12 +20,14 @@ import 'teacher_assignments_screen.dart';
 import 'teacher_exam_results_screen.dart';
 import 'cumulative_attendance_report_screen.dart';
 import 'question_bank_screen.dart';
+import 'accessibility_settings_screen.dart';
 import '../models/teacher_model.dart';
 import '../widgets/offline_image.dart';
 import 'subject_forum_screen.dart';
 import 'digital_library_screen.dart';
-
 import 'live_lecture_screen.dart';
+import 'course_management_screen.dart';
+import 'pdf_viewer_screen.dart';
 
 class TeacherDashboardScreen extends StatefulWidget {
   final String teacherId;
@@ -54,6 +56,18 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
   bool _isLoadingTeacherStats = false;
   String? _teacherStatsKey;
   Map<String, dynamic>? _teacherStats;
+
+  void _openMaterial(MaterialItem material) {
+    final url = material.url.trim();
+    if (url.isEmpty) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) =>
+            PDFViewerScreen(title: material.originalName, url: url),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -124,7 +138,27 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
     if (_selectedCourse == null && courses.length > 1) {
       _queueCourseSelectionDialog();
     }
+    _refreshMaterialsForSelectedCourse();
     _queueTeacherStatsLoad();
+  }
+
+  void _selectCourse(Course course) {
+    setState(() => _selectedCourse = course);
+    _refreshMaterialsForSelectedCourse();
+    _loadTeacherStats();
+  }
+
+  void _refreshMaterialsForSelectedCourse() {
+    final course = _selectedCourse;
+    if (course == null) {
+      _dataService.fetchMaterials();
+      return;
+    }
+    _dataService.fetchMaterials(
+      department: course.department,
+      level: course.level,
+      subject: course.name,
+    );
   }
 
   void _queueTeacherStatsLoad() {
@@ -164,8 +198,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
     if (courses.length == 1) {
       final course = courses.first;
       if (mounted) {
-        setState(() => _selectedCourse = course);
-        _loadTeacherStats();
+        _selectCourse(course);
       } else {
         _selectedCourse = course;
       }
@@ -245,8 +278,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
     _courseSelectionOpen = false;
     if (!mounted) return selected;
     if (selected != null) {
-      setState(() => _selectedCourse = selected);
-      _loadTeacherStats();
+      _selectCourse(selected);
       if (action == 'forum') {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _openForumForLevel(selected);
@@ -266,6 +298,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
         builder: (context) => LevelForumScreen(
           levelId: levelId,
           levelName: levelName,
+          userId: widget.teacherId,
           userName: userName,
           userRole: 'teacher',
           teacherId: widget.teacherId,
@@ -1080,7 +1113,8 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                     _dataService.materials.where((m) {
                       if (_selectedCourse == null) return true;
                       return m.department == _selectedCourse!.department &&
-                          m.level == _selectedCourse!.level;
+                          m.level == _selectedCourse!.level &&
+                          m.subject == _selectedCourse!.name;
                     }).isEmpty
                     ? _buildEmptyState(
                         'لا توجد مواد مقررات لهذه الفرقة حالياً',
@@ -1092,61 +1126,54 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                               if (_selectedCourse == null) return true;
                               return m.department ==
                                       _selectedCourse!.department &&
-                                  m.level == _selectedCourse!.level;
+                                  m.level == _selectedCourse!.level &&
+                                  m.subject == _selectedCourse!.name;
                             })
                             .map((m) {
                               return Stack(
                                 children: [
-                                  Container(
-                                    margin: const EdgeInsets.only(bottom: 12),
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: theme
-                                          .colorScheme
-                                          .surfaceContainerHighest
-                                          .withValues(alpha: 0.3),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: theme.dividerColor,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          LucideIcons.fileText,
-                                          size: 16,
-                                          color:
-                                              theme.textTheme.bodyLarge?.color,
+                                  GestureDetector(
+                                    onTap: _isDeleteMode
+                                        ? null
+                                        : () => _openMaterial(m),
+                                    child: Container(
+                                      margin: const EdgeInsets.only(bottom: 12),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: theme
+                                            .colorScheme
+                                            .surfaceContainerHighest
+                                            .withValues(alpha: 0.3),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: theme.dividerColor,
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                m.originalName,
-                                                style: GoogleFonts.cairo(
-                                                  fontWeight: FontWeight.bold,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            LucideIcons.fileText,
+                                            size: 16,
+                                            color: theme
+                                                .textTheme
+                                                .bodyLarge
+                                                ?.color,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  m.originalName,
+                                                  style: GoogleFonts.cairo(
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
                                                 ),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'الأستاذ: ${m.teacherName}',
-                                                style: GoogleFonts.cairo(
-                                                  color: theme
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.color,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                              if (m.subject.isNotEmpty ||
-                                                  m.department.isNotEmpty ||
-                                                  m.level.isNotEmpty) ...[
                                                 const SizedBox(height: 4),
                                                 Text(
-                                                  '${m.subject}${m.subject.isNotEmpty ? ' - ' : ''}${m.level}${m.level.isNotEmpty ? ' - ' : ''}${m.department}',
+                                                  'الأستاذ: ${m.teacherName}',
                                                   style: GoogleFonts.cairo(
                                                     color: theme
                                                         .textTheme
@@ -1155,11 +1182,34 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                                                     fontSize: 12,
                                                   ),
                                                 ),
+                                                if (m.subject.isNotEmpty ||
+                                                    m.department.isNotEmpty ||
+                                                    m.level.isNotEmpty) ...[
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    '${m.subject}${m.subject.isNotEmpty ? ' - ' : ''}${m.level}${m.level.isNotEmpty ? ' - ' : ''}${m.department}',
+                                                    style: GoogleFonts.cairo(
+                                                      color: theme
+                                                          .textTheme
+                                                          .bodySmall
+                                                          ?.color,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
-                                            ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                          if (!_isDeleteMode) ...[
+                                            const SizedBox(width: 8),
+                                            Icon(
+                                              LucideIcons.chevronLeft,
+                                              size: 18,
+                                              color: theme.colorScheme.primary,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                   if (_isDeleteMode)
@@ -1200,6 +1250,18 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
   Future<void> _pickAndUploadMaterial() async {
     final messenger = ScaffoldMessenger.of(context);
     try {
+      final targetCourse = await _ensureCourseSelected();
+      if (targetCourse == null) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'اختر المادة أولاً قبل إضافة كتاب',
+              style: GoogleFonts.cairo(),
+            ),
+          ),
+        );
+        return;
+      }
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
@@ -1212,17 +1274,13 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
       final base64Str = 'data:application/pdf;base64,${base64Encode(bytes)}';
 
       final departmentController = TextEditingController(
-        text: _selectedCourse?.department ?? 'إعلام تربوي',
+        text: targetCourse.department,
       );
-      final levelController = TextEditingController(
-        text: _selectedCourse?.level ?? 'الفرقة الثانية',
-      );
+      final levelController = TextEditingController(text: targetCourse.level);
       final teacherController = TextEditingController(
         text: _teacherProfile?.username ?? '',
       );
-      final subjectController = TextEditingController(
-        text: _selectedCourse?.name ?? '',
-      );
+      final subjectController = TextEditingController(text: targetCourse.name);
 
       const List<String> departments = [
         'تكنولوجيا التعليم',
@@ -1252,6 +1310,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                     children: [
                       TextField(
                         controller: subjectController,
+                        readOnly: true,
                         decoration: const InputDecoration(
                           labelText: 'اسم المادة',
                         ),
@@ -1272,10 +1331,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                               ),
                             )
                             .toList(),
-                        onChanged: (v) {
-                          if (v != null) departmentController.text = v;
-                          setState(() {});
-                        },
+                        onChanged: null,
                         decoration: const InputDecoration(labelText: 'القسم'),
                       ),
                       const SizedBox(height: 8),
@@ -1294,10 +1350,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                               ),
                             )
                             .toList(),
-                        onChanged: (v) {
-                          if (v != null) levelController.text = v;
-                          setState(() {});
-                        },
+                        onChanged: null,
                         decoration: const InputDecoration(labelText: 'الفرقة'),
                       ),
                       const SizedBox(height: 8),
@@ -1328,9 +1381,9 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
       if (!ok) return;
 
       await _dataService.addMaterial(
-        department: departmentController.text.trim(),
-        level: levelController.text.trim(),
-        subject: subjectController.text.trim(),
+        department: targetCourse.department,
+        level: targetCourse.level,
+        subject: targetCourse.name,
         teacherName: teacherController.text.trim(),
         fileName: file.name,
         fileBase64: base64Str,
@@ -1579,6 +1632,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                     levelId:
                         '${targetCourse.department}__${targetCourse.level}',
                     teacherId: widget.teacherId,
+                    subject: targetCourse.name,
                   ),
                 ),
               );
@@ -1626,6 +1680,21 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
             ),
           ),
 
+          const Divider(),
+          _buildMenuItem(
+            icon: LucideIcons.eye,
+            title: 'سهولة الوصول',
+            isActive: false,
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const AccessibilitySettingsScreen(),
+                ),
+              );
+            },
+          ),
           const Divider(),
 
           // Logout
@@ -1823,6 +1892,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                                 builder: (context) => LevelForumScreen(
                                   levelId: levelId,
                                   levelName: levelName,
+                                  userId: widget.teacherId,
                                   userName: teacherName,
                                   userRole: 'teacher',
                                   teacherId: widget.teacherId,
@@ -2295,7 +2365,44 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                 ),
               ),
               const SizedBox(width: 16),
-              const Spacer(),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    final targetCourse = await _ensureCourseSelected();
+                    if (targetCourse == null || !context.mounted) return;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CourseManagementScreen(
+                          department: targetCourse.department,
+                          level: targetCourse.level,
+                          isTeacher: true,
+                          teacherName: _teacherProfile?.username ?? 'معلم',
+                        ),
+                      ),
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.16),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      const Icon(LucideIcons.bookCopy, size: 28),
+                      const SizedBox(height: 8),
+                      Text(
+                        'المقررات',
+                        style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ],
